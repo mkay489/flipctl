@@ -256,7 +256,7 @@ impl NetSource {
                 };
                 loop {
                     publish(read_net());
-                    let mut monitor = match {
+                    let spawned = {
                         let mut command = Command::new("nmcli");
                         command
                             .arg("monitor")
@@ -281,7 +281,8 @@ impl NetSource {
                             });
                         }
                         command.spawn()
-                    } {
+                    };
+                    let mut monitor = match spawned {
                         Ok(child) => child,
                         // No NetworkManager here, or no nmcli: nothing to watch and
                         // nothing to read, so wait rather than spin.
@@ -380,7 +381,12 @@ impl NetSource {
         }
         self.dirty.store(true, Ordering::Relaxed);
         if self.live {
-            crate::system::spawn_detached(&["nmcli", "radio", "wifi", if on { "on" } else { "off" }]);
+            crate::system::spawn_detached(&[
+                "nmcli",
+                "radio",
+                "wifi",
+                if on { "on" } else { "off" },
+            ]);
         }
         let _ = self.poke.send(Wake::Ours);
     }
@@ -402,7 +408,12 @@ impl NetSource {
         }
         self.dirty.store(true, Ordering::Relaxed);
         if self.live {
-            crate::system::spawn_detached(&["nmcli", "radio", "all", if on { "off" } else { "on" }]);
+            crate::system::spawn_detached(&[
+                "nmcli",
+                "radio",
+                "all",
+                if on { "off" } else { "on" },
+            ]);
         }
         // The row is showing what we asked for, not what happened: have the watcher
         // look again once the radio has had time to refuse.
