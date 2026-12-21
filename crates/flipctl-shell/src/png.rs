@@ -112,7 +112,7 @@ pub fn png(
         } else if name == "manager-info" {
             if let Some(app) = apps.get(at) {
                 let rows = manager_info_rows(app);
-                screen.set_detail_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+                screen.set_detail_rows(detail::detail_rows(&rows));
                 let remove = if app.shipped() { "" } else { "Uninstall" };
                 screen.set_detail_buttons(menu::labels(&["", "", "", "Run", remove]));
                 screen.set_breadcrumb(manager_info_trail(app).as_str().into());

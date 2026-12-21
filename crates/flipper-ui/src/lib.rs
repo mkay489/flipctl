@@ -4,6 +4,7 @@
 //! flipper-boot-menu (Falcon initramfs) and flipctl, the system launcher.
 
 pub mod anim;
+pub mod apps;
 pub mod boot_menu;
 pub mod detail;
 pub mod dropdown;

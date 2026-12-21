@@ -1,0 +1,691 @@
+//! The app list and the App Manager's view models: their rows, where each is,
+//! and what a key on them asks for. Starting an app and installing one are the
+//! shell's.
+
+use crate::job::Job;
+use crate::key::{FlipperKey, KeyEvent};
+use crate::screen::Outcome;
+use crate::theme::count::LIST_VISIBLE_ROWS;
+
+/// One row of the app list.
+///
+/// Apps are grouped by the folders they sit in under `apps/`, so the list is a
+/// browse rather than one long roll: a folder row is entered, an app row is started.
+/// An app row carries its index into the full list, not into the visible rows, so a
+/// question asked about it survives walking into another folder.
+pub enum AppRow {
+    Folder(String, usize),
+    App(usize),
+}
+
+/// The rows for one folder: the folders inside it first, then its own apps.
+pub fn app_rows(apps: &[crate::AppEntry], path: &[String]) -> Vec<AppRow> {
+    let mut folders: Vec<(String, usize)> = Vec::new();
+    let mut here = Vec::new();
+    for (at, app) in apps.iter().enumerate() {
+        if !app.group.starts_with(path) {
+            continue;
+        }
+        match app.group.get(path.len()) {
+            // Deeper: it belongs to a folder shown here, which is counted rather
+            // than listed.
+            Some(folder) => match folders.iter_mut().find(|(name, _)| name == folder) {
+                Some((_, count)) => *count += 1,
+                None => folders.push((folder.clone(), 1)),
+            },
+            None => here.push(AppRow::App(at)),
+        }
+    }
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut rows: Vec<AppRow> =
+        folders.into_iter().map(|(name, count)| AppRow::Folder(name, count)).collect();
+    rows.extend(here);
+    rows
+}
+
+/// What each row reads as: a folder says how many apps are inside it.
+#[derive(Clone)]
+pub struct AppLabel {
+    pub label: String,
+    /// The short word drawn right after the label, in the status tone: the runtime a
+    /// script is run through. Empty for a bundle, which is run by nothing.
+    pub tag: String,
+    pub status: String,
+    /// The app's own icon, a PNG kept beside its manifest or published with its
+    /// catalogue entry, or a folder's. None for one without.
+    pub icon: Option<std::path::PathBuf>,
+    /// A folder, which without an icon of its own draws the list's folder icon.
+    pub folder: bool,
+}
+
+/// A folder's own icon, which is a PNG called `icon.png` inside it.
+///
+/// The same shape a bundle's icon has, animated strip and all, so a folder says what
+/// it is the way an app does rather than by a rule written in here about its name.
+pub fn folder_icon(path: &[String], name: &str) -> Option<std::path::PathBuf> {
+    // A folder can be in either root, and so can its icon: the shipped Test Tools
+    // carries one, and a folder of the user's own beside it carries its own. Asked
+    // in the same order a duplicate app is resolved, so the later root answers first.
+    crate::app::roots().iter().rev().find_map(|root| {
+        let mut dir = root.clone();
+        for step in path {
+            dir.push(step);
+        }
+        let icon = dir.join(name).join("icon.png");
+        icon.is_file().then_some(icon)
+    })
+}
+
+pub fn app_labels(apps: &[crate::AppEntry], rows: &[AppRow], path: &[String]) -> Vec<AppLabel> {
+    rows.iter()
+        .map(|row| match row {
+            AppRow::Folder(name, count) => AppLabel {
+                label: name.clone(),
+                tag: String::new(),
+                status: count.to_string(),
+                icon: folder_icon(path, name),
+                folder: true,
+            },
+            // An app that is run through something says so, in the dim tone the
+            // status column already uses: a script is not the same kind of thing as a
+            // program, and the row is where that belongs.
+            AppRow::App(at) => AppLabel {
+                label: apps.get(*at).map_or_else(String::new, |a| a.name.clone()),
+                tag: String::new(),
+                status: apps.get(*at).map_or_else(String::new, |a| a.tag().to_string()),
+                icon: apps.get(*at).and_then(|a| a.icon_path()),
+                folder: false,
+            },
+        })
+        .collect()
+}
+
+/// Where the Apps list says you are: the folders walked into, and nothing at the top.
+///
+/// The same rule the menus follow. The main menu draws no trail because arriving
+/// somewhere you chose from the only screen above it needs no explaining, and the
+/// Apps list is that screen for its folders: empty at the top, a trail inside one.
+pub fn app_trail(path: &[String]) -> String {
+    path.iter().map(|folder| format!("> {folder}")).collect::<Vec<_>>().join(" ")
+}
+
+/// The manager's own name, which is also the trail over both of its screens.
+pub const MANAGER_TITLE: &str = "App Manager";
+
+/// The trail over the manager's info page, under Settings where the manager lives.
+pub fn manager_info_trail(app: &crate::AppEntry) -> String {
+    format!("> {} > {MANAGER_TITLE} > {}", crate::menu::SETTINGS.title, app.name)
+}
+
+/// The manager's list: every installed app, flat, whatever folder it sits in, with
+/// its icon and the runtime tag beside it as the Apps list shows them so the two
+/// read alike.
+pub fn manager_labels(apps: &[crate::AppEntry]) -> Vec<AppLabel> {
+    apps.iter()
+        .map(|app| AppLabel {
+            label: app.name.clone(),
+            tag: String::new(),
+            status: app.tag().to_string(),
+            icon: app.icon_path(),
+            folder: false,
+        })
+        .collect()
+}
+
+/// The Install tab's list: what the catalogue offers, with the size to be fetched
+/// beside each, or the word for one that is already here.
+///
+/// The size is what the entry published rather than anything measured, since nothing
+/// has been downloaded yet, and it is the number the confirmation will repeat.
+pub fn offer_labels(
+    offers: &[crate::catalogue::Listing],
+    roots: &[std::path::PathBuf],
+) -> Vec<AppLabel> {
+    offers
+        .iter()
+        .map(|offer| {
+            let what = if offer.present(roots) {
+                "installed".to_string()
+            } else {
+                crate::app::human_size(offer.size)
+            };
+            AppLabel {
+                label: offer.name.clone(),
+                // The runtime sits with the name, which is what it is about, rather
+                // than with the size, which it is not. A bundle names none and gets
+                // none, so only a script carries one.
+                tag: offer.runtime.clone(),
+                status: what,
+                icon: offer.icon_file.clone(),
+                folder: false,
+            }
+        })
+        .collect()
+}
+
+/// One unselectable row standing in for a list: the catalogue being fetched, or the
+/// reason there is nothing to show. A row rather than a caption because the list body
+/// draws rows, and a person looking at the tab needs the sentence where the apps
+/// would have been.
+pub fn offer_notice(say: &str) -> Vec<AppLabel> {
+    vec![AppLabel {
+        label: say.to_string(),
+        tag: String::new(),
+        status: String::new(),
+        icon: None,
+        folder: false,
+    }]
+}
+
+/// Where an app is, as the info page says it: the user's folder it sits in, or the
+/// fact that the image put it there, which is the fact that decides whether it can go.
+pub fn manager_location(app: &crate::AppEntry) -> String {
+    if app.shipped() {
+        return "Part of the image".into();
+    }
+    let mut at = String::from("Apps");
+    for folder in &app.group {
+        at.push('/');
+        at.push_str(folder);
+    }
+    at
+}
+
+/// The info page: what the app is, where it is, and what it occupies, the total first
+/// and the parts under it in the dim tone. Parts that are zero are not rows.
+pub fn manager_info_rows(app: &crate::AppEntry) -> Vec<crate::detail::DetailRow> {
+    use crate::app::human_size;
+    let fp = app.footprint();
+    let pair = |label: &str, value: String, dim: bool| crate::detail::DetailRow {
+        kind: 0,
+        label: label.into(),
+        value: value.as_str().into(),
+        percent: 0,
+        dim,
+    };
+    let kind = if app.runtime.is_empty() {
+        "AppImage".to_string()
+    } else {
+        format!("{} script", app.runtime)
+    };
+    let mut rows = vec![
+        pair("Type", kind, false),
+        pair("Location", manager_location(app), false),
+        crate::detail::DetailRow {
+            kind: 1,
+            label: "".into(),
+            value: "".into(),
+            percent: 0,
+            dim: false,
+        },
+        pair("Size", human_size(fp.total()), false),
+        pair("App", human_size(fp.file), true),
+    ];
+    if fp.data > 0 {
+        rows.push(pair("Data", human_size(fp.data), true));
+    }
+    if fp.cache > 0 {
+        rows.push(pair("Cache", human_size(fp.cache), true));
+    }
+    rows
+}
+
+/// What the catalogue offers, and how far along asking is.
+///
+/// Asked in a thread every time the Install tab is opened, because it is a network
+/// round trip and the render loop cannot wait on one. Not asked at startup: most
+/// of the time nobody opens the tab, and a device with no network should not spend
+/// twenty seconds of every boot finding that out.
+///
+/// Every time rather than once, because the catalogue is somebody else's file and
+/// it changes. An index held for the life of the process goes on naming a download
+/// that has been renamed or withdrawn, and what the person sees for that is the
+/// server refusing a URL they cannot see and no way to ask again.
+#[derive(Default)]
+pub enum Shop {
+    /// Nobody has opened the tab yet.
+    #[default]
+    Closed,
+    /// A thread is fetching the index.
+    Opening(Job<Result<Vec<crate::catalogue::Listing>, crate::catalogue::Unavailable>>),
+    /// What is on offer.
+    Open(Vec<crate::catalogue::Listing>),
+    /// Asked, and the answer was no. Why is on the notice row that replaced the
+    /// list, so it is not held twice.
+    Shut,
+}
+
+/// What an install sends back as it runs. One thread takes the whole queue, so a
+/// script and the runtime it needs are one operation that either finishes or does
+/// not, rather than two a person has to sequence.
+pub enum Step {
+    /// Starting on this one, of a queue this long.
+    Begin(String, usize, usize),
+    /// Bytes so far and bytes expected, for the file in hand.
+    Fetching(u64, u64),
+    Failed(String),
+    /// Every file in the queue arrived and passed its checksum.
+    Done,
+}
+
+/// An install under way: what it is fetching and how far it has got.
+pub struct Installing {
+    /// The name on the dialog, which is the file being fetched right now.
+    pub name: String,
+    /// Which of how many, so a two-file install says so.
+    pub at: usize,
+    pub of: usize,
+    pub so_far: u64,
+    pub total: u64,
+    pub job: Job<Step>,
+}
+
+/// The Apps screen: what is in the folder, and where the list is.
+#[derive(Default)]
+pub struct AppList {
+    /// The bundles in the user's Apps folder. Re-read whenever the Apps screen opens,
+    /// so a file copied onto the device shows up without restarting this. Discovery
+    /// is a directory listing and a stat per bundle, which is nothing next to opening
+    /// a menu: a bundle is opened only the first time it is seen.
+    pub apps: Vec<crate::AppEntry>,
+    pub selected: i32,
+    /// The folder the app list is showing, empty at the top. Apps live in folders
+    /// under apps/ and the list browses them, so this is where Back goes to.
+    pub path: Vec<String>,
+    /// First visible row of the app list. More apps than the viewport holds means
+    /// the list scrolls and shows a bar, exactly as the menu does.
+    pub scroll: i32,
+    /// Draw the list again the next turn it is on screen, as the manager's `dirty`
+    /// does, and true to start with because that body holds nothing until somebody
+    /// walks into it.
+    ///
+    /// Its rows are only built on the way in, which was fine while the only way to
+    /// reach it was to walk there. An app started from the browser has no list
+    /// behind it, so closing one handed the screen back to an Apps list that had
+    /// never been drawn, and it came back empty.
+    pub dirty: bool,
+}
+
+/// The app manager: which tab, which row, and which app the info page is about.
+/// `dirty` asks for its list to be drawn again on the next turn it is on screen,
+/// which is how it comes back right after an app started from it has run: the list
+/// body is shared with the Apps screen, and whatever was drawn into it in between is
+/// not the manager's.
+#[derive(Default)]
+pub struct Manager {
+    pub install: bool,
+    pub selected: i32,
+    pub scroll: i32,
+    pub info: Option<usize>,
+    pub dirty: bool,
+    pub shop: Shop,
+    /// The Install tab's rows, rebuilt when the catalogue arrives or an install
+    /// finishes rather than on every draw: building them stats every file, and
+    /// whether they can be chosen at all.
+    pub offers: Vec<AppLabel>,
+    pub pickable: bool,
+    pub installing: Option<Installing>,
+}
+
+/// Keep `selected` inside a list of `count` rows and on screen.
+fn clamp(selected: &mut i32, scroll: &mut i32, count: i32) {
+    *selected = (*selected).min((count - 1).max(0));
+    *scroll = (*scroll).clamp(
+        (*selected - LIST_VISIBLE_ROWS + 1).max(0),
+        (*selected).min((count - LIST_VISIBLE_ROWS).max(0)),
+    );
+}
+
+/// What a row of the Apps list turned out to be.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Picked {
+    Folder,
+    App(usize),
+    Nothing,
+}
+
+/// What the Apps list shows.
+pub struct AppListView {
+    pub labels: Vec<AppLabel>,
+    pub selected: i32,
+    pub scroll: i32,
+    pub path: Vec<String>,
+}
+
+impl AppList {
+    /// The app list is a browse: folders are entered and apps are started.
+    pub fn key(&mut self, event: KeyEvent) -> Vec<Outcome> {
+        let count = app_rows(&self.apps, &self.path).len() as i32;
+        let mut out = Vec::new();
+        match event.key {
+            FlipperKey::Down if count > 0 => {
+                self.selected = (self.selected + 1).rem_euclid(count);
+            }
+            FlipperKey::Up if count > 0 => {
+                self.selected = (self.selected - 1).rem_euclid(count);
+            }
+            // Flash the row first and act when the flash ends, which is what a
+            // menu row does. Without it the only feedback was the screen
+            // changing, so an app that opens a dialog instead looked like it had
+            // ignored the key.
+            FlipperKey::Ok | FlipperKey::Run if count > 0 => {
+                out.push(Outcome::Flash(FlipperKey::Ok))
+            }
+            // Out of a folder first, and out of the list only from the top: Back
+            // is one step up whatever it is standing in.
+            FlipperKey::Back | FlipperKey::Escape => {
+                if self.path.pop().is_some() {
+                    self.selected = 0;
+                    self.scroll = 0;
+                } else {
+                    out.push(Outcome::Back);
+                }
+            }
+            _ => {}
+        }
+        self.dirty = true;
+        out
+    }
+
+    /// The row under the cursor has flashed: a folder is walked into, and an app
+    /// is the shell's to start, by its index in the full list.
+    pub fn act(&mut self) -> Picked {
+        match app_rows(&self.apps, &self.path).get(self.selected as usize) {
+            Some(AppRow::Folder(name, _)) => {
+                self.path.push(name.clone());
+                self.selected = 0;
+                self.scroll = 0;
+                self.dirty = true;
+                Picked::Folder
+            }
+            Some(AppRow::App(at)) => Picked::App(*at),
+            None => Picked::Nothing,
+        }
+    }
+
+    /// Opened from the menu: at the top, whatever folder was last looked in. The
+    /// list is entered from the menu, and arriving deep inside it with no sign of
+    /// where would read as a bug.
+    pub fn open(&mut self, apps: Vec<crate::AppEntry>) {
+        self.apps = apps;
+        self.path.clear();
+        self.selected = 0;
+        self.scroll = 0;
+        self.dirty = true;
+    }
+
+    /// What the list shows, with the cursor kept on it.
+    pub fn view(&mut self) -> AppListView {
+        let rows = app_rows(&self.apps, &self.path);
+        clamp(&mut self.selected, &mut self.scroll, rows.len() as i32);
+        AppListView {
+            labels: app_labels(&self.apps, &rows, &self.path),
+            selected: self.selected,
+            scroll: self.scroll,
+            path: self.path.clone(),
+        }
+    }
+}
+
+/// What the manager's list shows.
+pub struct ManagerView {
+    pub rows: Vec<AppLabel>,
+    /// -1 on a notice, which is a row but not a choice.
+    pub selected: i32,
+    pub scroll: i32,
+    pub buttons: [&'static str; 5],
+    /// The trail over the list: Settings, the manager and the tab.
+    pub path: Vec<String>,
+}
+
+impl Manager {
+    /// How many rows can be chosen: a notice is a row but not a choice, so the
+    /// Install tab counts only what is actually on offer.
+    fn count(&self, apps: usize) -> i32 {
+        match (self.install, self.pickable) {
+            (true, true) => self.offers.len() as i32,
+            (true, false) => 0,
+            (false, _) => apps as i32,
+        }
+    }
+
+    /// Opened from the menu, on the View tab at its top.
+    pub fn open(&mut self) {
+        self.install = false;
+        self.selected = 0;
+        self.scroll = 0;
+        self.info = None;
+        self.dirty = true;
+    }
+
+    /// Two tabs on the soft keys, a list to walk, and the D-pad's Back to leave.
+    /// `apps` is how many are installed.
+    pub fn key(&mut self, event: KeyEvent, apps: usize) -> Vec<Outcome> {
+        let count = self.count(apps);
+        let mut out = Vec::new();
+        match event.key {
+            FlipperKey::Down if count > 0 => self.selected = (self.selected + 1).rem_euclid(count),
+            FlipperKey::Up if count > 0 => self.selected = (self.selected - 1).rem_euclid(count),
+            // A tab acts at once and flashes its own key: nothing is being opened,
+            // so there is no flash to wait out. Only from View: the Install tab has
+            // no button on this slot.
+            FlipperKey::Edit if !self.install => {
+                self.install = true;
+                self.selected = 0;
+                self.scroll = 0;
+                // Opening the tab is what asks the server, and opening it again
+                // asks again: the catalogue is a file on a server and a copy of it
+                // held from an earlier visit can name a download that has since
+                // moved. A thread already running is left alone rather than joined
+                // by a second one.
+                if !matches!(self.shop, Shop::Opening(_)) {
+                    self.shop =
+                        Shop::Opening(Job::once("catalogue", crate::catalogue::fetch_index));
+                    self.offers = offer_notice("Looking for apps");
+                    self.pickable = false;
+                }
+                out.push(Outcome::FlashTab(3));
+            }
+            // The last slot acts on the selected row, and the bar names what that
+            // is: Install asks about fetching it, View opens what is known about
+            // it. Either way it is what Ok does, reached by the key the button
+            // sits over.
+            FlipperKey::Run if count > 0 => out.push(Outcome::FlashSoft(FlipperKey::Run, 4)),
+            FlipperKey::Ok if count > 0 => out.push(Outcome::Flash(FlipperKey::Ok)),
+            // Back out of Install to the list it was reached from, and out of View
+            // to the menu. Without the first step the Install tab would be
+            // somewhere you can only leave by leaving the manager.
+            FlipperKey::Back if self.install => {
+                self.install = false;
+                self.selected = 0;
+                self.scroll = 0;
+                out.push(Outcome::FlashTab(0));
+            }
+            FlipperKey::Back => out.push(Outcome::Back),
+            _ => {}
+        }
+        self.dirty = true;
+        out
+    }
+
+    /// The info page: Back leaves it, Edit starts the app and the run key asks to
+    /// remove it, where the image did not put it there.
+    pub fn info_key(&self, event: KeyEvent, removable: bool) -> Vec<Outcome> {
+        match event.key {
+            FlipperKey::Back | FlipperKey::Escape => {
+                vec![Outcome::FlashSoft(FlipperKey::Escape, 0)]
+            }
+            // Starting the app is the info page's business now: the list screen's
+            // slots are spoken for by the two tabs.
+            FlipperKey::Edit => vec![Outcome::FlashSoft(FlipperKey::Edit, 3)],
+            FlipperKey::Run if removable => vec![Outcome::FlashSoft(FlipperKey::Run, 4)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// What the list shows, with the cursor kept on it.
+    pub fn view(&mut self, apps: &[crate::AppEntry]) -> ManagerView {
+        let count = self.count(apps.len());
+        clamp(&mut self.selected, &mut self.scroll, count);
+        manager_view(apps, &self.offers, self.pickable, self.install, self.selected, self.scroll)
+    }
+}
+
+/// The manager's list body: the Install tab with what the catalogue offers, or the
+/// View tab with every app. `pickable` says whether the Install rows are apps or a
+/// notice standing in for them: a notice occupies a row but is not a choice, and
+/// drawing the selection frame around it would say it was one.
+pub fn manager_view(
+    apps: &[crate::AppEntry],
+    offers: &[AppLabel],
+    pickable: bool,
+    install: bool,
+    selected: i32,
+    scroll: i32,
+) -> ManagerView {
+    // The bar says what this list can do, which is not the same on both tabs.
+    //
+    // On View the right-hand pair are the two lists, Install being the one you are
+    // not on. On Install there is nothing left to switch to, so the word changes
+    // job: it moves to the last slot and becomes the action, the same one Ok does
+    // on the selected row. Which list you are on is the trail's business, above. A
+    // notice in place of the list, offline or still looking, has nothing to
+    // install.
+    let buttons = match (install, pickable) {
+        (true, true) => ["", "", "", "", "Install"],
+        (true, false) => ["", "", "", "", ""],
+        (false, _) => ["", "", "", "Install", "View"],
+    };
+    let tab = if install { "Install" } else { "View" };
+    ManagerView {
+        rows: if install { offers.to_vec() } else { manager_labels(apps) },
+        selected: if install && !pickable { -1 } else { selected },
+        scroll,
+        buttons,
+        path: vec![crate::menu::SETTINGS.title.into(), MANAGER_TITLE.into(), tab.into()],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppEntry;
+    use std::path::PathBuf;
+
+    fn app(name: &str, group: &[&str]) -> AppEntry {
+        AppEntry {
+            name: name.into(),
+            key: format!("flipper-ui-test-{name}"),
+            bundle: PathBuf::from(format!("/nonexistent/Apps/{name}.AppImage")),
+            group: group.iter().map(|g| g.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn shape(rows: &[AppRow]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                AppRow::Folder(name, count) => format!("{name}/{count}"),
+                AppRow::App(at) => at.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn folders_come_first_sorted_and_count_what_is_under_them() {
+        let apps = [
+            app("Hello", &[]),
+            app("Doom", &["Games"]),
+            app("Scan", &["Network"]),
+            app("Deep", &["Network", "Tools"]),
+            app("Chess", &["Games"]),
+            app("World", &[]),
+        ];
+        assert_eq!(shape(&app_rows(&apps, &[])), ["Games/2", "Network/2", "0", "5"]);
+        assert_eq!(shape(&app_rows(&apps, &["Network".into()])), ["Tools/1", "2"]);
+        assert!(app_rows(&apps, &["Nothing".into()]).is_empty());
+    }
+
+    #[test]
+    fn trails_name_the_folders() {
+        assert_eq!(app_trail(&[]), "");
+        assert_eq!(app_trail(&["Games".into(), "Old".into()]), "> Games > Old");
+        assert_eq!(manager_info_trail(&app("Doom", &[])), "> Settings > App Manager > Doom");
+    }
+
+    #[test]
+    fn the_manager_lists_icons_and_runtimes() {
+        let mut script = app("Hello", &[]);
+        script.runtime = "py".into();
+        script.dir = PathBuf::from("/cache/hello");
+        script.icon = "icon.png".into();
+        let labels = manager_labels(&[script, app("Doom", &[])]);
+        assert_eq!(labels[0].status, "py");
+        assert_eq!(labels[0].icon, Some(PathBuf::from("/cache/hello/icon.png")));
+        assert_eq!((labels[1].status.as_str(), labels[1].icon.as_ref()), ("", None));
+        assert!(labels.iter().all(|l| !l.folder));
+    }
+
+    #[test]
+    fn the_info_page_says_where_and_what() {
+        let mut doom = app("Doom", &["Games", "Old"]);
+        assert_eq!(manager_location(&doom), "Apps/Games/Old");
+        let rows = manager_info_rows(&doom);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["Type", "Location", "", "Size", "App"]);
+        assert_eq!(rows[0].value, "AppImage");
+        doom.runtime = "py".into();
+        assert_eq!(manager_info_rows(&doom)[0].value, "py script");
+        doom.bundle = PathBuf::from(crate::app::SYSTEM).join("Doom.AppImage");
+        assert_eq!(manager_location(&doom), "Part of the image");
+    }
+
+    fn press(key: FlipperKey) -> KeyEvent {
+        KeyEvent { key, down: true }
+    }
+
+    fn list() -> AppList {
+        let mut list = AppList::default();
+        list.open(vec![app("Hello", &[]), app("Doom", &["Games"]), app("Chess", &["Games"])]);
+        list
+    }
+
+    #[test]
+    fn a_folder_is_walked_into_and_back_out_of() {
+        let mut list = list();
+        assert_eq!(list.key(press(FlipperKey::Ok)), vec![Outcome::Flash(FlipperKey::Ok)]);
+        assert_eq!(list.act(), Picked::Folder);
+        assert_eq!(list.view().path, ["Games"]);
+        list.key(press(FlipperKey::Down));
+        assert_eq!(list.act(), Picked::App(2));
+        assert!(list.key(press(FlipperKey::Back)).is_empty());
+        assert!(list.view().path.is_empty());
+        assert_eq!(list.key(press(FlipperKey::Back)), vec![Outcome::Back]);
+    }
+
+    #[test]
+    fn the_install_tab_flashes_its_key_and_back_returns_to_view() {
+        let mut mgr = Manager::default();
+        mgr.open();
+        assert_eq!(mgr.key(press(FlipperKey::Edit), 3), vec![Outcome::FlashTab(3)]);
+        assert!(mgr.install && matches!(mgr.shop, Shop::Opening(_)));
+        let apps = [app("Hello", &[])];
+        let view = mgr.view(&apps);
+        assert_eq!((view.selected, view.buttons[4]), (-1, ""));
+        assert_eq!(view.rows[0].label, "Looking for apps");
+        assert!(mgr.key(press(FlipperKey::Ok), 3).is_empty());
+        assert_eq!(mgr.key(press(FlipperKey::Back), 3), vec![Outcome::FlashTab(0)]);
+        assert_eq!(mgr.view(&apps).buttons[3..], ["Install", "View"]);
+        assert_eq!(mgr.key(press(FlipperKey::Back), 3), vec![Outcome::Back]);
+    }
+
+    #[test]
+    fn only_an_app_the_image_did_not_ship_is_removable() {
+        let mgr = Manager::default();
+        assert!(mgr.info_key(press(FlipperKey::Run), false).is_empty());
+        assert_eq!(
+            mgr.info_key(press(FlipperKey::Run), true),
+            vec![Outcome::FlashSoft(FlipperKey::Run, 4)]
+        );
+    }
+}

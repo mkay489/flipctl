@@ -26,6 +26,8 @@ pub enum Outcome {
     Passphrase { ssid: String, error: String, whole: String },
     /// Show the press on soft key `slot`, and act once it has been drawn.
     FlashSoft(FlipperKey, usize),
+    /// Flash soft key `slot` for a change already made: nothing waits on it.
+    FlashTab(usize),
     /// Go to another screen.
     Open(Place),
     /// A place the switcher keeps a card for was opened.

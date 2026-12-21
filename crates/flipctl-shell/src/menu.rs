@@ -3,13 +3,13 @@
 //! `flipper_ui::menu`.
 
 #[cfg(feature = "device")]
-use crate::apps::{app_labels, app_rows, apply_app_list, apply_manager, MANAGER_TITLE};
+use crate::apps::MANAGER_TITLE;
 #[cfg(feature = "device")]
 use crate::dialog::{Dialog, DialogAct};
 #[cfg(all(feature = "device", feature = "wayland"))]
 use crate::hosted::BROWSER_BUNDLE;
 #[cfg(feature = "device")]
-use crate::panel::{Turn, EMPTY_BUTTONS};
+use crate::panel::Turn;
 #[cfg(feature = "device")]
 use crate::screens::apply_boot;
 pub use flipper_ui::menu::*;
@@ -240,28 +240,13 @@ impl crate::panel::Shell {
         // Read the folder again: a bundle copied onto the device between two
         // visits belongs in this list.
         let scan = Instant::now();
-        self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
-        self.app_list.dirty = true;
+        self.app_list.open(flipper_ui::bundle::discover_all(&self.app_roots));
         eprintln!(
             "apps           {} found in {:.1}ms",
             self.app_list.apps.len(),
             scan.elapsed().as_secs_f32() * 1000.0
         );
-        // Opened at the top, whatever folder was last looked in: the list is
-        // entered from the menu, and arriving deep inside it with no sign of where
-        // would read as a bug.
-        self.app_list.path.clear();
-        self.app_list.selected = 0;
-        self.app_list.scroll = 0;
-        let rows = app_rows(&self.app_list.apps, &self.app_list.path);
-        apply_app_list(
-            &self.screen,
-            &app_labels(&self.app_list.apps, &rows, &self.app_list.path),
-            self.app_list.selected,
-            &EMPTY_BUTTONS,
-            self.app_list.scroll,
-            &self.app_list.path,
-        );
+        self.bind_app_list();
         self.router.show(&self.screen, Screen::Apps);
         // `pressed` is shared by both lists, so a flash still running here would
         // land on whichever app row is selected on arrival.
@@ -276,19 +261,8 @@ impl crate::panel::Shell {
         self.deck.recents.open(MANAGER_TITLE, flipper_ui::switcher::Kind::Screen);
         self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
         self.app_list.dirty = true;
-        self.mgr.install = false;
-        self.mgr.selected = 0;
-        self.mgr.scroll = 0;
-        self.mgr.info = None;
-        apply_manager(
-            &self.screen,
-            &self.app_list.apps,
-            &self.mgr.offers,
-            self.mgr.pickable,
-            self.mgr.install,
-            self.mgr.selected,
-            self.mgr.scroll,
-        );
+        self.mgr.open();
+        self.bind_manager();
         self.router.show(&self.screen, Screen::Manager);
         self.press.cancel();
         eprintln!("screen         app manager");

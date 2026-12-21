@@ -303,7 +303,7 @@ impl Shell {
         #[cfg(feature = "wayland")]
         use flipper_ui::{PANEL_H, PANEL_W};
 
-        use crate::apps::{AppList, DepsView, Manager, Shop};
+        use crate::apps::{AppList, DepsView, Manager};
         use crate::dialog::{KbFor, Keyboard, Modal, UsbAsk};
         #[cfg(feature = "wayland")]
         use crate::hosted::Hosting;
@@ -327,10 +327,8 @@ impl Shell {
             },
             app_list: AppList {
                 apps: flipper_ui::bundle::discover_all(&outside.app_roots),
-                selected: 0i32,
-                path: Vec::new(),
-                scroll: 0i32,
                 dirty: true,
+                ..Default::default()
             },
             deck: Deck {
                 recents: flipper_ui::switcher::Recents::default(),
@@ -342,17 +340,7 @@ impl Shell {
                 dirty: false,
                 card_stash: Instant::now(),
             },
-            mgr: Manager {
-                install: false,
-                selected: 0i32,
-                scroll: 0i32,
-                info: None,
-                dirty: false,
-                shop: Shop::Closed,
-                offers: Vec::new(),
-                pickable: false,
-                installing: None,
-            },
+            mgr: Manager::default(),
             router: crate::router::Router::new(),
             menu: menu::Nav::default(),
             nav: menu::Shown {

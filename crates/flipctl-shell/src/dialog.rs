@@ -1,7 +1,7 @@
 //! Modals and the on-screen keyboard, and wrapping text to fit them.
 
 #[cfg(feature = "device")]
-use crate::apps::{apply_manager, offer_labels, Deps, Installing, Shop, Step};
+use crate::apps::{offer_labels, Deps, Installing, Shop, Step};
 #[cfg(feature = "device")]
 use crate::detail;
 use crate::menu;
@@ -949,15 +949,7 @@ impl crate::panel::Shell {
                             self.mgr.selected =
                                 self.mgr.selected.min((self.app_list.apps.len() as i32 - 1).max(0));
                             self.mgr.scroll = 0;
-                            apply_manager(
-                                &self.screen,
-                                &self.app_list.apps,
-                                &self.mgr.offers,
-                                self.mgr.pickable,
-                                self.mgr.install,
-                                self.mgr.selected,
-                                self.mgr.scroll,
-                            );
+                            self.bind_manager();
                             self.router.show(&self.screen, Screen::Manager);
                             // The list it returns to is one row shorter,
                             // which is evidence but not an answer: the
