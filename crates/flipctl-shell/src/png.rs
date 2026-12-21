@@ -26,11 +26,11 @@ pub fn png(
     // Root defaults to the idle screen, which is what a headless render shows.
     let screen = menu::build();
     screen.show().expect("show");
-    let mut status = flipper_ui::StatusSource::new(Duration::from_millis(0));
+    let mut status = flipper_sys::StatusSource::new(Duration::from_millis(0));
     if let Some(now) = status.poll() {
         apply_status(&screen, now);
     }
-    apply_idle(&screen, &flipper_ui::status::Idle::read_all(), 0);
+    apply_idle(&screen, &flipper_sys::status::Idle::read_all(), 0);
     if let Some(slot) = press {
         screen.set_idle_pressed_slot(slot);
     }
@@ -62,13 +62,13 @@ pub fn png(
     // Any menu level can be rendered on its own, which is the only way to check a
     // submenu's geometry without a device in front of you.
     if let Some(name) = which.as_deref().filter(|n| !matches!(*n, "desktop" | "basic")) {
-        let net = flipper_ui::net::NetSource::spawn().get();
+        let net = flipper_sys::net::NetSource::spawn().get();
         // The Network menu's 5G Modem entries come from ModemManager, which the
         // watcher reads on a thread of its own: give it its first reading.
         if name == "network" {
             let until = std::time::Instant::now() + Duration::from_secs(3);
-            let _ = flipper_ui::modem_manager::modems();
-            while flipper_ui::modem_manager::generation() == 0 && std::time::Instant::now() < until
+            let _ = flipper_sys::modem_manager::modems();
+            while flipper_sys::modem_manager::generation() == 0 && std::time::Instant::now() < until
             {
                 std::thread::sleep(Duration::from_millis(50));
             }
@@ -96,11 +96,11 @@ pub fn png(
     if let Some(name) =
         which.as_deref().filter(|n| matches!(*n, "manager" | "manager-info" | "manager-install"))
     {
-        let apps = flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+        let apps = flipper_host::bundle::discover_all(&flipper_host::app::roots());
         let at = select.unwrap_or(0).max(0) as usize;
         if name == "manager-install" {
-            let (offers, pickable) = match flipper_ui::catalogue::fetch_index() {
-                Ok(offers) => (offer_labels(&offers, &flipper_ui::app::roots()), true),
+            let (offers, pickable) = match flipper_host::catalogue::fetch_index() {
+                Ok(offers) => (offer_labels(&offers, &flipper_host::app::roots()), true),
                 Err(e) => (offer_notice(&e.short()), false),
             };
             // Scrolled far enough to show the selected row, so a list longer than the

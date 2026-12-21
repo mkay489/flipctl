@@ -99,25 +99,25 @@ impl Shell {
                 self.net.set_airplane(on);
                 // Back on, every modem starts its search afresh.
                 if !on && self.effects.allow("modem reset all") {
-                    flipper_ui::modem_manager::reset_all_after(
-                        flipper_ui::modem_manager::RADIO_SETTLE,
+                    flipper_sys::modem_manager::reset_all_after(
+                        flipper_sys::modem_manager::RADIO_SETTLE,
                     );
                 }
             }
             Effect::DebugMode(_) | Effect::ModemRadio { .. } => {}
             Effect::ProfileUpdate => self.detail_page.start_profile_update(),
             Effect::ComponentUpdate => self.detail_page.start_component_update(),
-            Effect::Led { group, value } => flipper_ui::leds::set(group, value),
+            Effect::Led { group, value } => flipper_sys::leds::set(group, value),
             Effect::AnimStep { param, up } => {
-                flipper_ui::net_leds::step(param, up);
+                flipper_sys::net_leds::step(param, up);
             }
-            Effect::AnimPreview(param) => flipper_ui::net_leds::preview(param),
-            Effect::AnimReset => flipper_ui::net_leds::reset(),
+            Effect::AnimPreview(param) => flipper_sys::net_leds::preview(param),
+            Effect::AnimReset => flipper_sys::net_leds::reset(),
             Effect::Reboot => {
-                flipper_ui::system::reboot();
+                flipper_sys::system::reboot();
             }
             Effect::Shutdown => {
-                flipper_ui::system::shutdown();
+                flipper_sys::system::shutdown();
             }
             Effect::Flipctl2 => flipper_sys::old_flipctl_loader::start(),
         }

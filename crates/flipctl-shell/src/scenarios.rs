@@ -35,7 +35,7 @@ impl Run {
 
     fn with_roots(roots: Vec<std::path::PathBuf>) -> Self {
         let alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        flipper_ui::settings::hold_debug_mode(false);
+        flipper_sys::settings::hold_debug_mode(false);
         let mut run = Self { shell: Shell::for_test(roots), lp: Loop::for_test(), _alone: alone };
         run.turn();
         run
@@ -140,7 +140,7 @@ impl Run {
 fn quiet(lp: &Loop) -> bool {
     let wait = Duration::from_millis(50);
     let t = std::time::Instant::now();
-    flipper_ui::wake::wait(&lp.keys, Some(wait));
+    flipper_sys::wake::wait(&lp.keys, Some(wait));
     t.elapsed() >= wait
 }
 
@@ -207,7 +207,7 @@ fn reboot_appears_in_debug_mode_and_is_asked_for_not_done() {
     assert!(!run.shell.menu.rows(&m).iter().any(|r| menu::label(r, &m) == "Reboot"));
     run.select("Debug Mode");
     run.press(FlipperKey::Ok);
-    assert!(flipper_ui::settings::debug_mode(), "the row flipped the mode");
+    assert!(flipper_sys::settings::debug_mode(), "the row flipped the mode");
     run.select("Reboot");
     run.press(FlipperKey::Ok);
     assert_eq!(run.done(), ["save debug mode true", "reboot"]);

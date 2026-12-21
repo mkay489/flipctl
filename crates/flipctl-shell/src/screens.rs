@@ -102,7 +102,7 @@ pub(crate) fn show_idle_anim(screen: &flipper_ui::ui::Root, on: bool) {
 /// `scroll` lines, and return where it ended up once clamped.
 pub(crate) fn apply_idle(
     screen: &flipper_ui::ui::Root,
-    idle: &flipper_ui::status::Idle,
+    idle: &flipper_sys::status::Idle,
     scroll: usize,
 ) -> usize {
     const UNKNOWN: i32 = -32768;
@@ -112,7 +112,7 @@ pub(crate) fn apply_idle(
     screen.set_hostname(idle.hostname.as_str().into());
     screen.set_profile(idle.profile.as_str().into());
     // No profiles on this machine means no row for one, and the rest moves up.
-    screen.set_has_profile(flipper_ui::boot::available());
+    screen.set_has_profile(flipper_sys::boot::available());
     let face = Face::of(&idle.profile);
     show_idle_anim(screen, face == Face::Desktop);
     screen.set_idle_mascot(face == Face::Basic);
@@ -138,8 +138,8 @@ pub(crate) fn apply_idle(
 }
 
 /// Copy a status reading into the screen's properties.
-pub(crate) fn apply_status(screen: &flipper_ui::ui::Root, s: flipper_ui::Status) {
-    use flipper_ui::Ethernet;
+pub(crate) fn apply_status(screen: &flipper_ui::ui::Root, s: flipper_sys::Status) {
+    use flipper_sys::Ethernet;
     use slint::ComponentHandle;
     let _ = screen.as_weak();
     screen.set_battery(s.battery);
@@ -162,15 +162,15 @@ pub(crate) struct Home {
     /// does, addresses every 30s because a cable or a lease can change them, and
     /// hostname and profile once because the booted subvol cannot change without a
     /// reboot.
-    pub(crate) idle: flipper_ui::status::Idle,
+    pub(crate) idle: flipper_sys::status::Idle,
     /// The idle screen's address list, scrolled this many lines down.
     pub(crate) link_scroll: usize,
     pub(crate) sensor_poll: std::time::Instant,
     pub(crate) link_poll: std::time::Instant,
     /// The charger's power reading, polled only while the idle screen is up: every
     /// read is I2C on the bus the Type-C controller shares.
-    pub(crate) power_live: Option<flipper_ui::watch::Watch<Option<i32>>>,
-    pub(crate) hdmi_live: Option<flipper_ui::watch::Watch<String>>,
+    pub(crate) power_live: Option<flipper_sys::watch::Watch<Option<i32>>>,
+    pub(crate) hdmi_live: Option<flipper_sys::watch::Watch<String>>,
     pub(crate) talk: flipper_vmodel::mascot::Talk,
     pub(crate) talk_fresh: bool,
     /// What the dolphin was last shown saying, and the animation's frame.
@@ -216,7 +216,7 @@ impl crate::panel::Shell {
     pub(crate) fn close_boot(&mut self) {
         if let Some(menu) = self.boot_screen.menu.take() {
             if menu.holds_an_arm() && self.effects.allow("boot disarm") {
-                flipper_ui::boot::disarm();
+                flipper_sys::boot::disarm();
                 // The same sink as everything else the boot menu says, which is
                 // /dev/kmsg: the initramfs menu has no journal, and a story told
                 // half in dmesg and half in the journal is one nobody finds.
@@ -269,11 +269,11 @@ impl crate::panel::Shell {
         // Started on the idle screen, kept under the deck, dropped anywhere else.
         match self.router.at() {
             Screen::Idle if self.home.power_live.is_none() => {
-                self.home.power_live = Some(flipper_ui::watch::Watch::spawn(
+                self.home.power_live = Some(flipper_sys::watch::Watch::spawn(
                     "watch-power",
                     Duration::from_secs(1),
                     self.home.idle.power_mw,
-                    flipper_ui::status::charger_power_mw,
+                    flipper_sys::status::charger_power_mw,
                 ));
             }
             Screen::Idle | Screen::Switcher => {}
@@ -333,7 +333,7 @@ impl crate::panel::Shell {
     }
 
     /// The status bar, when its reading changed.
-    pub(crate) fn status_tick(&mut self, status: &mut flipper_ui::StatusSource) {
+    pub(crate) fn status_tick(&mut self, status: &mut flipper_sys::StatusSource) {
         if let Some(now) = status.poll() {
             #[cfg(feature = "wayland")]
             {

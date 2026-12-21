@@ -13,7 +13,7 @@ use crate::panel::Turn;
 #[cfg(feature = "device")]
 use crate::screens::apply_boot;
 #[cfg(feature = "device")]
-use flipper_ui::source::Source;
+use flipper_sys::source::Source;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 use flipper_ui::ui::{ListItem, Root};
@@ -33,7 +33,7 @@ pub fn labels(list: &[&str]) -> slint::ModelRc<slint::SharedString> {
 /// menu and `back` returns.
 pub fn build() -> Root {
     let screen = Root::new().expect("create Root");
-    apply_menu(&screen, &MAIN, &flipper_ui::net::Net::default());
+    apply_menu(&screen, &MAIN, &flipper_sys::net::Net::default());
     screen.set_real_frame(true);
     screen.set_idle_buttons(labels(&IDLE_LABELS));
     screen.set_menu_buttons(labels(&SOFT_LABELS));
@@ -45,7 +45,7 @@ pub fn build() -> Root {
 pub fn can_host_apps() -> bool {
     #[cfg(feature = "wayland")]
     {
-        flipper_ui::sway::available()
+        flipper_host::sway::available()
     }
     #[cfg(not(feature = "wayland"))]
     {
@@ -94,7 +94,7 @@ pub fn bind(screen: &Root, view: &MenuView, trail: bool) {
 
 /// `menu` on the window, opened from the main menu, as a frame with no loop shows
 /// it.
-pub fn apply_menu(screen: &Root, menu: &'static Menu, net: &flipper_ui::net::Net) {
+pub fn apply_menu(screen: &Root, menu: &'static Menu, net: &flipper_sys::net::Net) {
     bind(screen, &Nav::at(menu).view(&machine(), net), true);
 }
 
@@ -144,7 +144,7 @@ impl crate::panel::Shell {
     }
 
     /// What the menu asked for, with the boot menu offering `kernels`.
-    fn run_menu(&mut self, outcomes: Vec<Outcome>, kernels: flipper_ui::boot::Kernels) {
+    fn run_menu(&mut self, outcomes: Vec<Outcome>, kernels: flipper_sys::boot::Kernels) {
         for outcome in outcomes {
             match outcome {
                 Outcome::Open(Place::Boot) => self.open_boot(kernels),
@@ -165,7 +165,7 @@ impl crate::panel::Shell {
             Place::Wifi => self.open_wifi(),
             Place::Apps => self.open_apps(),
             Place::Manager => self.open_manager(),
-            Place::Boot => self.open_boot(flipper_ui::boot::Kernels::default()),
+            Place::Boot => self.open_boot(flipper_sys::boot::Kernels::default()),
         }
     }
 
@@ -184,7 +184,7 @@ impl crate::panel::Shell {
                 });
             }
             Ask::UsbPower => {
-                if let Some(port) = flipper_ui::usb_pd::Port::read() {
+                if let Some(port) = flipper_sys::usb_pd::Port::read() {
                     self.ask_usb_power(port);
                 }
             }
@@ -240,7 +240,7 @@ impl crate::panel::Shell {
         // Read the folder again: a bundle copied onto the device between two
         // visits belongs in this list.
         let scan = Instant::now();
-        self.app_list.open(flipper_ui::bundle::discover_all(&self.app_roots));
+        self.app_list.open(flipper_host::bundle::discover_all(&self.app_roots));
         eprintln!(
             "apps           {} found in {:.1}ms",
             self.app_list.apps.len(),
@@ -259,7 +259,7 @@ impl crate::panel::Shell {
         // card. It stays in the stack until Close or Kill, the same as a tracked
         // submenu.
         self.deck.recents.open(MANAGER_TITLE, flipper_vmodel::switcher::Kind::Screen);
-        self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+        self.app_list.apps = flipper_host::bundle::discover_all(&self.app_roots);
         self.app_list.dirty = true;
         self.mgr.open();
         self.bind_manager();
@@ -275,7 +275,7 @@ impl crate::panel::Shell {
     /// so there is nothing for a timer to rescue and the only thing it could do is
     /// take the session away from whoever opened it. The standalone boot menu keeps
     /// it.
-    fn open_boot(&mut self, kernels: flipper_ui::boot::Kernels) {
+    fn open_boot(&mut self, kernels: flipper_sys::boot::Kernels) {
         if !self.effects.allow("boot menu") {
             return;
         }
@@ -298,9 +298,9 @@ impl crate::panel::Shell {
         let m = machine();
         let held = self.menu.hold(&m);
         if self.effects.allow(format!("save debug mode {on}")) {
-            flipper_ui::settings::set_debug_mode(on);
+            flipper_sys::settings::set_debug_mode(on);
         } else {
-            flipper_ui::settings::hold_debug_mode(on);
+            flipper_sys::settings::hold_debug_mode(on);
         }
         eprintln!("settings       debug mode {}", if on { "on" } else { "off" });
         self.menu.restore(&m, held);
@@ -318,7 +318,7 @@ impl crate::panel::Shell {
     ) {
         if on_menu_now {
             if let Some(out) = self.menu.key(event, &machine(), &self.net_now) {
-                self.run_menu(out, flipper_ui::boot::Kernels::default());
+                self.run_menu(out, flipper_sys::boot::Kernels::default());
                 return;
             }
         }
@@ -342,7 +342,7 @@ impl crate::panel::Shell {
     }
 
     /// Ok on a menu row, once it has flashed: do what the row says.
-    pub(crate) fn menu_act(&mut self, kernels: flipper_ui::boot::Kernels) -> Turn {
+    pub(crate) fn menu_act(&mut self, kernels: flipper_sys::boot::Kernels) -> Turn {
         let Some(out) = self.menu.act(&machine(), &self.net_now) else {
             return Turn::Next;
         };
@@ -374,7 +374,7 @@ impl crate::panel::Shell {
             // over.
             #[cfg(feature = "wayland")]
             if self.net_now.portal && !was {
-                self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+                self.app_list.apps = flipper_host::bundle::discover_all(&self.app_roots);
                 self.app_list.dirty = true;
                 let browser = self
                     .app_list
@@ -383,7 +383,7 @@ impl crate::panel::Shell {
                     .position(|a| a.bundle.file_name().is_some_and(|f| f == BROWSER_BUNDLE));
                 match browser {
                     Some(at) if can_host_apps() => {
-                        let page = flipper_ui::net::portal_page();
+                        let page = flipper_sys::net::portal_page();
                         eprintln!("net            behind a captive portal, opening {page}");
                         self.hosting.launch_args =
                             Some((self.app_list.apps[at].name.clone(), vec![page]));
@@ -420,7 +420,7 @@ impl crate::panel::Shell {
         match self.router.at() {
             Screen::Menu if self.nav.head_card => {
                 let w = self.home.hdmi_live.get_or_insert_with(|| {
-                    flipper_ui::watch::Watch::spawn(
+                    flipper_sys::watch::Watch::spawn(
                         "watch-hdmi",
                         Duration::from_secs(1),
                         String::new(),
@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn radio_rows_read_the_radio_state() {
-        let net = |airplane, wifi_enabled, wifi_connected, ssid: &str| flipper_ui::net::Net {
+        let net = |airplane, wifi_enabled, wifi_connected, ssid: &str| flipper_sys::net::Net {
             airplane,
             wifi_enabled,
             wifi_connected,
@@ -598,7 +598,7 @@ mod tests {
             ..Default::default()
         };
         let m = machine();
-        let row_status = |stat: &Stat, net: &flipper_ui::net::Net| row_status(stat, net, &m);
+        let row_status = |stat: &Stat, net: &flipper_sys::net::Net| row_status(stat, net, &m);
         assert_eq!(row_status(&Stat::None, &net(false, true, true, "x")), "");
         assert_eq!(row_status(&Stat::Airplane, &net(true, false, false, "")), "< ON >");
         assert_eq!(row_status(&Stat::Airplane, &net(false, true, false, "")), "< OFF >");

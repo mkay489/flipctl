@@ -214,7 +214,7 @@ impl crate::panel::Shell {
     pub(crate) fn modem_radio(&mut self, block: bool) {
         let Some(Live::Modem(m)) = self.detail_page.live.as_ref() else { return };
         let switched = if self.effects.allow(format!("modem radio blocked {block}")) {
-            flipper_ui::modem_manager::set_m2_blocked(block)
+            flipper_sys::modem_manager::set_m2_blocked(block)
         } else {
             Ok(())
         };
@@ -224,9 +224,9 @@ impl crate::panel::Shell {
                 if let Some(dev) = (!block).then(|| m.physdev()).flatten() {
                     m.switched();
                     if self.effects.allow("modem reset") {
-                        flipper_ui::modem_manager::reset_after(
+                        flipper_sys::modem_manager::reset_after(
                             &dev,
-                            flipper_ui::modem_manager::RADIO_SETTLE,
+                            flipper_sys::modem_manager::RADIO_SETTLE,
                         );
                     }
                 }

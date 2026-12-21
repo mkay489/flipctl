@@ -52,7 +52,7 @@ impl crate::panel::Shell {
             #[cfg(not(feature = "wayland"))]
             view.set_running(Vec::new());
             if view.take_apps_changed() {
-                self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+                self.app_list.apps = flipper_host::bundle::discover_all(&self.app_roots);
                 self.app_list.dirty = true;
                 if let Shop::Open(offers) = &self.mgr.shop {
                     self.mgr.offers = offer_labels(offers, &self.app_roots);
@@ -67,7 +67,7 @@ impl crate::panel::Shell {
 
         // Debug Mode, from the System Update page.
         if let Some(on) = self.web.view.as_ref().and_then(|view| view.take_debug()) {
-            if on != flipper_ui::settings::debug_mode() {
+            if on != flipper_sys::settings::debug_mode() {
                 self.set_debug(on);
                 self.window.request_redraw();
             }

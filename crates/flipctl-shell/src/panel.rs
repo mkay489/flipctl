@@ -17,7 +17,7 @@ pub(crate) const EMPTY_BUTTONS: [String; 0] = [];
 pub(crate) enum PanelOut {
     Kms(flipper_ui::kms::KmsSink),
     #[cfg(feature = "wayland")]
-    Wl(Box<flipper_ui::wl_sink::WlSink>),
+    Wl(Box<flipper_host::wl_sink::WlSink>),
 }
 
 #[cfg(all(feature = "device", feature = "slint"))]
@@ -185,9 +185,9 @@ pub(crate) struct Shell {
     pub(crate) flash: std::time::Duration,
     /// Radio state for the Network rows. Polled off-thread: `nmcli` takes tens of
     /// milliseconds at best and the render loop cannot wait on it.
-    pub(crate) net: flipper_ui::net::NetSource,
+    pub(crate) net: flipper_sys::net::NetSource,
     /// The radios, as the Network rows last saw them.
-    pub(crate) net_now: flipper_ui::net::Net,
+    pub(crate) net_now: flipper_sys::net::Net,
     /// Frame buffer is allocated once and reused, so the steady state does not
     /// allocate. flipctl inherits this requirement; the boot menu and the
     /// installer benefit from it.
@@ -198,7 +198,7 @@ pub(crate) struct Shell {
     /// The touchpad, which only the text-input screen reads.
     pub(crate) pad: Option<flipper_ui::evdev::TouchpadSource>,
     /// The vibration motor.
-    pub(crate) buzz: Option<flipper_ui::haptic::Haptic>,
+    pub(crate) buzz: Option<flipper_sys::haptic::Haptic>,
     /// Where our frames go: the panel, or a surface on the compositor.
     pub(crate) sink: Option<PanelOut>,
     #[cfg(feature = "remote")]
@@ -213,9 +213,9 @@ pub(crate) struct Shell {
 #[cfg(all(feature = "device", feature = "slint"))]
 struct Outside {
     window: std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
-    net: flipper_ui::net::NetSource,
-    usb_watch: flipper_ui::usb_pd::Watch,
-    charging: flipper_ui::charging::Charging,
+    net: flipper_sys::net::NetSource,
+    usb_watch: flipper_sys::usb_pd::Watch,
+    charging: flipper_sys::charging::Charging,
     /// When to read the USB-C port first, or never.
     usb_settle: Option<std::time::Instant>,
     /// The folders apps are found in, the later one winning a name both hold.
@@ -230,16 +230,16 @@ impl Shell {
     pub(crate) fn new(
         sink: Option<PanelOut>,
         pad: Option<flipper_ui::evdev::TouchpadSource>,
-        buzz: Option<flipper_ui::haptic::Haptic>,
+        buzz: Option<flipper_sys::haptic::Haptic>,
         #[cfg(feature = "remote")] web: crate::web::Web,
     ) -> Self {
         let outside = Outside {
             window: flipper_ui::slint_render::FlipperSlintPlatform::install(),
-            net: flipper_ui::net::NetSource::spawn(),
-            usb_watch: flipper_ui::usb_pd::Watch::open(),
-            charging: flipper_ui::charging::Charging::spawn(),
+            net: flipper_sys::net::NetSource::spawn(),
+            usb_watch: flipper_sys::usb_pd::Watch::open(),
+            charging: flipper_sys::charging::Charging::spawn(),
             usb_settle: Some(std::time::Instant::now()),
-            app_roots: flipper_ui::app::roots(),
+            app_roots: flipper_host::app::roots(),
             effects: Effects::live(),
         };
         Self::over(
@@ -263,9 +263,9 @@ impl Shell {
         }
         let outside = Outside {
             window: WINDOW.with(|w| w.clone()),
-            net: flipper_ui::net::NetSource::inert(flipper_ui::net::Net::default()),
-            usb_watch: flipper_ui::usb_pd::Watch::inert(),
-            charging: flipper_ui::charging::Charging::inert(),
+            net: flipper_sys::net::NetSource::inert(flipper_sys::net::Net::default()),
+            usb_watch: flipper_sys::usb_pd::Watch::inert(),
+            charging: flipper_sys::charging::Charging::inert(),
             usb_settle: None,
             app_roots,
             effects: Effects::recorded(),
@@ -292,7 +292,7 @@ impl Shell {
     fn over(
         sink: Option<PanelOut>,
         pad: Option<flipper_ui::evdev::TouchpadSource>,
-        buzz: Option<flipper_ui::haptic::Haptic>,
+        buzz: Option<flipper_sys::haptic::Haptic>,
         #[cfg(feature = "remote")] web: crate::web::Web,
         outside: Outside,
     ) -> Self {
@@ -316,7 +316,7 @@ impl Shell {
             window: outside.window,
             screen: menu::build(),
             home: Home {
-                idle: flipper_ui::status::Idle::read_all(),
+                idle: flipper_sys::status::Idle::read_all(),
                 link_scroll: 0,
                 sensor_poll: Instant::now(),
                 link_poll: Instant::now(),
@@ -328,7 +328,7 @@ impl Shell {
                 anim_frame: -1,
             },
             app_list: AppList {
-                apps: flipper_ui::bundle::discover_all(&outside.app_roots),
+                apps: flipper_host::bundle::discover_all(&outside.app_roots),
                 dirty: true,
                 ..Default::default()
             },
@@ -451,7 +451,7 @@ impl Shell {
 /// still has to be paced, and the one that did not was the front-app path.
 pub(crate) fn pace(bench: bool, keys: &[std::os::fd::RawFd]) {
     if !bench {
-        flipper_ui::wake::wait(keys, Some(std::time::Duration::from_millis(8)));
+        flipper_sys::wake::wait(keys, Some(std::time::Duration::from_millis(8)));
     }
 }
 
@@ -662,7 +662,7 @@ pub struct Options {
     /// Be a client of the compositor that owns the panel.
     pub wayland: bool,
     /// Which kernels the boot menu offers.
-    pub kernels: flipper_ui::boot::Kernels,
+    pub kernels: flipper_sys::boot::Kernels,
 }
 
 #[cfg(all(feature = "device", feature = "slint"))]
@@ -701,14 +701,14 @@ pub fn panel(options: Options) -> std::io::Result<()> {
     // it aside and reboots; the copy is only dead weight once the fresh root is the
     // one running, which is now. On its own thread because it shells out to the tools
     // and the panel is not waiting for it.
-    flipper_ui::job::detach("reap-old", flipper_ui::boot::reap_old_backups);
+    flipper_sys::job::detach("reap-old", flipper_sys::boot::reap_old_backups);
 
     let sink = if headless {
         None
     } else if wayland {
         #[cfg(feature = "wayland")]
         {
-            let sink = flipper_ui::wl_sink::WlSink::new(PANEL_W, PANEL_H)?;
+            let sink = flipper_host::wl_sink::WlSink::new(PANEL_W, PANEL_H)?;
             eprintln!("surface        {PANEL_W}x{PANEL_H} on the compositor");
             Some(PanelOut::Wl(Box::new(sink)))
         }
@@ -760,15 +760,15 @@ pub fn panel(options: Options) -> std::io::Result<()> {
     // a way in rather than costing anything else.
     let pad =
         if headless || wayland { None } else { flipper_ui::evdev::TouchpadSource::open().ok() };
-    let buzz = if headless || wayland { None } else { flipper_ui::haptic::Haptic::open().ok() };
+    let buzz = if headless || wayland { None } else { flipper_sys::haptic::Haptic::open().ok() };
     // The LEDs are ours for the life of the process, on the same terms: the group
     // settings first, since the network LEDs' colours are worked out under them.
     // On a thread: the saved settings are in the metadata partition, which takes
     // sudo and a fifth of a second to read, and at boot waits for udev.
     if !headless && !wayland {
-        flipper_ui::job::detach("leds-restore", || {
-            flipper_ui::leds::restore();
-            flipper_ui::net_leds::start();
+        flipper_sys::job::detach("leds-restore", || {
+            flipper_sys::leds::restore();
+            flipper_sys::net_leds::start();
         });
     }
 
@@ -838,9 +838,9 @@ pub fn panel(options: Options) -> std::io::Result<()> {
 
     // The socket a desktop hands a bundle to. Not fatal without it: the panel is the
     // product and the hand-off a convenience.
-    let ipc = match flipper_ui::ipc::Listener::bind() {
+    let ipc = match flipper_host::ipc::Listener::bind() {
         Ok(listener) => {
-            flipper_ui::claim::recover();
+            flipper_host::claim::recover();
             Some(listener)
         }
         Err(e) => {
@@ -876,7 +876,7 @@ pub fn panel(options: Options) -> std::io::Result<()> {
         commit_worst: Duration::ZERO,
         started: Instant::now(),
         last_auto: Instant::now(),
-        status: flipper_ui::StatusSource::new(Duration::from_secs(1)),
+        status: flipper_sys::StatusSource::new(Duration::from_secs(1)),
         pending_input: Vec::new(),
         pending_remote: Vec::new(),
         was_app_panel: false,

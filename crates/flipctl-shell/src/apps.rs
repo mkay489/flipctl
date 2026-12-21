@@ -13,9 +13,9 @@ use crate::menu;
 use crate::panel::{Key, Opened, Turn, EMPTY_BUTTONS};
 #[cfg(feature = "device")]
 use crate::switcher::{front_card, open_screen, stash_front};
-use flipper_ui::job::Job;
+use flipper_sys::job::Job;
 #[cfg(feature = "device")]
-use flipper_ui::job::Poll;
+use flipper_sys::job::Poll;
 #[cfg(feature = "device")]
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
@@ -94,7 +94,7 @@ pub(crate) fn load_icon(path: &std::path::Path) -> Option<(slint::Image, i32)> {
 /// loop behind it.
 pub(crate) fn apply_manager(
     screen: &flipper_ui::ui::Root,
-    apps: &[flipper_ui::AppEntry],
+    apps: &[flipper_host::AppEntry],
     offers: &[AppLabel],
     pickable: bool,
     install: bool,
@@ -174,9 +174,9 @@ pub(crate) fn apply_app_list(
 /// user, then the install itself with its output on a log screen.
 pub(crate) enum Deps {
     /// A check is running for the app at this index.
-    Checking(i32, Job<flipper_ui::app::Missing>),
+    Checking(i32, Job<flipper_host::app::Missing>),
     /// The dialog is up, waiting for an answer.
-    Asking(i32, flipper_ui::app::Missing),
+    Asking(i32, flipper_host::app::Missing),
     /// Installing, with output arriving and a result at the end.
     Installing(i32, Job<DepStep>),
     /// Finished, with the log left on screen.
@@ -207,7 +207,7 @@ pub(crate) struct DepsView {
     /// failed is the case: the answer has not changed, and making the user walk back out
     /// to the list and in again to say the same thing is a worse answer than a key on the
     /// screen they are already looking at.
-    pub(crate) missing: Option<flipper_ui::app::Missing>,
+    pub(crate) missing: Option<flipper_host::app::Missing>,
 }
 
 #[cfg(feature = "device")]
@@ -215,13 +215,13 @@ impl crate::panel::Shell {
     /// Start the install for one app, from the answer already given. Both the dialog's
     /// Install and the log's Retry come through here, so a retry cannot drift from a
     /// first attempt.
-    pub(crate) fn start_install(&mut self, idx: i32, m: flipper_ui::app::Missing) {
+    pub(crate) fn start_install(&mut self, idx: i32, m: flipper_host::app::Missing) {
         if !self.effects.allow(format!("install what app {idx} needs")) {
             return;
         }
         let mine = m.clone();
         let job = Job::stream("dep-install", move |tell| {
-            let r = flipper_ui::app::install(&m, |line| {
+            let r = flipper_host::app::install(&m, |line| {
                 tell.send(DepStep::Line(line));
             });
             tell.send(DepStep::Done(r));
@@ -269,7 +269,7 @@ impl crate::panel::Shell {
         // question on the panel and not a key that does nothing. Said the way the
         // unported rows say it, since it is the same kind of answer.
         let refused = self.app_list.apps.get(at as usize).and_then(|entry| {
-            flipper_ui::app::launcher_for(&self.app_list.apps, entry)
+            flipper_host::app::launcher_for(&self.app_list.apps, entry)
                 .err()
                 .map(|why| (entry.name.clone(), why))
         });
@@ -281,7 +281,7 @@ impl crate::panel::Shell {
                 Some(Dialog { lines, left: "Back", right: "", act: DialogAct::None });
         } else if let Some(entry) = self.app_list.apps.get(at as usize).cloned() {
             let for_check = entry.clone();
-            let job = Job::once("dep-check", move || flipper_ui::app::missing(&for_check));
+            let job = Job::once("dep-check", move || flipper_host::app::missing(&for_check));
             let front =
                 front_card(self.pending_front(), open_screen(self.router.at(), &self.menu.stack));
             stash_front(&mut self.deck.recents, front, &self.frame);
@@ -568,8 +568,8 @@ impl crate::panel::Shell {
     pub(crate) fn shop_act(&mut self) {
         // The Install tab: what it costs and what it drags along, asked
         // before a byte is fetched rather than reported afterwards.
-        use flipper_ui::app::human_size;
-        use flipper_ui::catalogue::{needs, Needs};
+        use flipper_host::app::human_size;
+        use flipper_host::catalogue::{needs, Needs};
         let offers = match &self.mgr.shop {
             Shop::Open(offers) => offers.as_slice(),
             _ => &[],
@@ -827,7 +827,7 @@ impl crate::panel::Shell {
     /// An install under way, shown in the dialog it was confirmed in.
     pub(crate) fn install_tick(&mut self) {
         if let Some(inst) = &mut self.mgr.installing {
-            use flipper_ui::app::human_size;
+            use flipper_host::app::human_size;
             let mut ended = None;
             loop {
                 match inst.job.poll() {
@@ -883,7 +883,7 @@ impl crate::panel::Shell {
                     // Whatever happened, something may now be on disk that was not
                     // before: a queue can fail on its second file with its first one
                     // installed, so the lists are rebuilt either way.
-                    self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+                    self.app_list.apps = flipper_host::bundle::discover_all(&self.app_roots);
                     self.app_list.dirty = true;
                     if let Shop::Open(offers) = &self.mgr.shop {
                         self.mgr.offers = offer_labels(offers, &self.app_roots);
@@ -920,17 +920,20 @@ impl crate::panel::Shell {
     /// A desktop handing a bundle over, and the app in front asking for text, to
     /// leave or to record. What comes back is whether it asked to leave, and for
     /// home rather than back.
-    pub(crate) fn ipc_tick(&mut self, ipc: &mut Option<flipper_ui::ipc::Listener>) -> Option<bool> {
+    pub(crate) fn ipc_tick(
+        &mut self,
+        ipc: &mut Option<flipper_host::ipc::Listener>,
+    ) -> Option<bool> {
         #[cfg_attr(not(feature = "wayland"), allow(unused_mut))]
         let mut asked_leave: Option<bool> = None;
         while let Some(req) = ipc.as_mut().and_then(|l| l.poll()) {
             let path = match req.request.clone() {
-                flipper_ui::ipc::Request::Ping => {
+                flipper_host::ipc::Request::Ping => {
                     req.ok("flipctl");
                     continue;
                 }
-                flipper_ui::ipc::Request::Open(path) => path,
-                flipper_ui::ipc::Request::Keyboard { title, text, pid } => {
+                flipper_host::ipc::Request::Open(path) => path,
+                flipper_host::ipc::Request::Keyboard { title, text, pid } => {
                     // Over the app that asked, and only while it is the one in front:
                     // the keys are going to it, so it is the only one that can expect
                     // them to come back as text.
@@ -971,7 +974,7 @@ impl crate::panel::Shell {
                     }
                     continue;
                 }
-                flipper_ui::ipc::Request::Leave { pid, home } => {
+                flipper_host::ipc::Request::Leave { pid, home } => {
                     // Only from the app in front, the one the Back it answers went to.
                     #[cfg(feature = "wayland")]
                     {
@@ -995,7 +998,7 @@ impl crate::panel::Shell {
                     }
                     continue;
                 }
-                flipper_ui::ipc::Request::ScreenRecord { pid } => {
+                flipper_host::ipc::Request::ScreenRecord { pid } => {
                     // From the app in front, which goes to the background as it is
                     // answered so that what it records is the screen underneath.
                     #[cfg(feature = "wayland")]
@@ -1011,7 +1014,7 @@ impl crate::panel::Shell {
                         match asker {
                             Some(name) => match req
                                 .stream()
-                                .and_then(|s| flipper_ui::screen_rec::Tap::new(s, name.clone()))
+                                .and_then(|s| flipper_host::screen_rec::Tap::new(s, name.clone()))
                             {
                                 Ok(tap) => {
                                     eprintln!("app            {name} records the panel");
@@ -1038,24 +1041,24 @@ impl crate::panel::Shell {
                 continue;
             }
             // A file copied a second ago is listed too.
-            self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+            self.app_list.apps = flipper_host::bundle::discover_all(&self.app_roots);
             self.app_list.dirty = true;
             let at = match self.app_list.apps.iter().position(|a| a.bundle == path) {
                 Some(at) => at,
-                None => match flipper_ui::bundle::read(&path, &[]) {
+                None => match flipper_host::bundle::read(&path, &[]) {
                     Ok(entry) => {
                         self.app_list.apps.push(entry);
                         self.app_list.apps.len() - 1
                     }
-                    Err(flipper_ui::app::Skip::NotOurs) => {
+                    Err(flipper_host::app::Skip::NotOurs) => {
                         req.err("not a flipctl app");
                         continue;
                     }
-                    Err(flipper_ui::app::Skip::NotAppImage) => {
+                    Err(flipper_host::app::Skip::NotAppImage) => {
                         req.err("not an AppImage");
                         continue;
                     }
-                    Err(flipper_ui::app::Skip::Unreadable(_)) => {
+                    Err(flipper_host::app::Skip::Unreadable(_)) => {
                         req.err("not found");
                         continue;
                     }

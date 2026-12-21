@@ -3,9 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use flipper_sys::source::Source;
 use flipper_ui::evdev::EvdevSource;
 use flipper_ui::slint_render::render_into;
-use flipper_ui::source::Source;
 use flipper_ui::theme::timing;
 use flipper_ui::ui::Screen;
 #[cfg(feature = "remote")]
@@ -33,7 +33,7 @@ pub(crate) struct Loop {
     pub(crate) auto: bool,
     pub(crate) bench: bool,
     pub(crate) max_frames: Option<u64>,
-    pub(crate) kernels: flipper_ui::boot::Kernels,
+    pub(crate) kernels: flipper_sys::boot::Kernels,
     /// Every key, with the state that decides what happens to it: FLIPCTL_KEYLOG=1.
     pub(crate) keylog: bool,
     /// The buttons, which may appear after we start, and when they were last looked for.
@@ -41,7 +41,7 @@ pub(crate) struct Loop {
     pub(crate) look_for_input: bool,
     pub(crate) looked_for_input: Instant,
     /// The socket a desktop hands a bundle to.
-    pub(crate) ipc: Option<flipper_ui::ipc::Listener>,
+    pub(crate) ipc: Option<flipper_host::ipc::Listener>,
     /// Animated icons advance while a row is selected. Driven here rather than by
     /// Slint's animation-tick so the loop knows a repaint is due.
     pub(crate) tick: i32,
@@ -63,7 +63,7 @@ pub(crate) struct Loop {
     pub(crate) last_auto: Instant,
     /// The bar polls sysfs on its own cadence and only reports a change, so an
     /// unchanged battery reading never dirties the screen.
-    pub(crate) status: flipper_ui::StatusSource,
+    pub(crate) status: flipper_sys::StatusSource,
     /// Merged queue so panel buttons and browser clicks take the same path.
     pub(crate) pending_input: Vec<flipper_ui::KeyEvent>,
     /// The browser view's presses, kept apart only so a console app in front can tell
@@ -85,7 +85,7 @@ impl Loop {
             auto: false,
             bench: false,
             max_frames: None,
-            kernels: flipper_ui::boot::Kernels::default(),
+            kernels: flipper_sys::boot::Kernels::default(),
             keylog: false,
             input: None,
             look_for_input: false,
@@ -102,7 +102,7 @@ impl Loop {
             commit_worst: Duration::ZERO,
             started: Instant::now(),
             last_auto: Instant::now(),
-            status: flipper_ui::StatusSource::fixed(flipper_ui::status::Status::default()),
+            status: flipper_sys::StatusSource::fixed(flipper_sys::status::Status::default()),
             pending_input: Vec::new(),
             pending_remote: Vec::new(),
             was_app_panel: false,

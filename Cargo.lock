@@ -1419,13 +1419,16 @@ name = "flipctl"
 version = "0.1.0"
 dependencies = [
  "flipctl-shell",
- "flipper-ui",
+ "flipper-host",
+ "flipper-sys",
 ]
 
 [[package]]
 name = "flipctl-app"
 version = "0.1.0"
 dependencies = [
+ "flipper-host",
+ "flipper-sys",
  "flipper-tokens",
  "flipper-ui",
  "flipper-vmodel",
@@ -1439,6 +1442,7 @@ dependencies = [
 name = "flipctl-shell"
 version = "0.1.0"
 dependencies = [
+ "flipper-host",
  "flipper-remote",
  "flipper-sys",
  "flipper-ui",
@@ -1452,6 +1456,7 @@ dependencies = [
 name = "flipper-boot-menu"
 version = "0.1.0"
 dependencies = [
+ "flipper-sys",
  "flipper-tokens",
  "flipper-ui",
  "flipper-vmodel",
@@ -1528,7 +1533,6 @@ version = "0.1.0"
 dependencies = [
  "cursive",
  "flipper-gfx",
- "flipper-host",
  "flipper-log",
  "flipper-sys",
  "flipper-tokens",

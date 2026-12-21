@@ -19,13 +19,13 @@
 use std::os::unix::process::CommandExt;
 use std::time::{Duration, Instant};
 
-use flipper_ui::boot::Kernels;
+use flipper_sys::boot::Kernels;
+use flipper_sys::haptic::Haptic;
 use flipper_ui::evdev::{EvdevSource, TouchpadSource};
-use flipper_ui::haptic::Haptic;
 use flipper_ui::kms::KmsSink;
 use flipper_ui::slint_render::{render_into, FlipperSlintPlatform};
 use flipper_ui::theme::count::BOOT_VISIBLE_ROWS;
-use flipper_ui::tui::{text::Rules, Terminal, TerminalEvent};
+use flipper_ui::tui::{Terminal, TerminalEvent};
 use flipper_ui::{Frame, FrameSink, InputSource, PANEL_H, PANEL_W};
 use flipper_vmodel::boot_menu::{AutoStart, BootMenu, Outcome, View as BootView};
 use flipper_vmodel::keyboard;
@@ -165,7 +165,7 @@ fn run(card: Option<&str>, kernels: Kernels, want_tui: bool) -> std::io::Result<
                 // shell exits, because exec keeps this PID.
                 TerminalEvent::Quit => {
                     if menu.holds_an_arm() {
-                        flipper_ui::boot::disarm();
+                        flipper_sys::boot::disarm();
                     }
                     if let Some(terminal) = tui.take() {
                         terminal.stop();
@@ -309,8 +309,8 @@ fn press(
     // What makes the name invalid, which also gates saving it.
     *warning = match kb.as_ref() {
         Some(field) => {
-            let being = flipper_ui::boot::Profile { name: kb_for.clone(), ..Default::default() };
-            flipper_ui::boot::rename_warning(&field.text, &being, menu.profiles())
+            let being = flipper_sys::boot::Profile { name: kb_for.clone(), ..Default::default() };
+            flipper_sys::boot::rename_warning(&field.text, &being, menu.profiles())
         }
         None => String::new(),
     };
@@ -347,10 +347,7 @@ fn press(
             Outcome::Leave => menu.reread(),
             Outcome::Rename { name, label } => {
                 if let Some(terminal) = tui {
-                    let being =
-                        flipper_ui::boot::Profile { name: name.clone(), ..Default::default() };
-                    let rules = Rules { being, profiles: menu.profiles().to_vec() };
-                    terminal.prompt_rename("Profile name", &label, rules);
+                    terminal.prompt_rename("Profile name", &label, menu.rename_rules(&name));
                 }
                 *kb = Some(keyboard::TextInput::new("Profile name", &label));
                 *kb_for = name;

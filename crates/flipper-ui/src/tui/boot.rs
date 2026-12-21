@@ -666,7 +666,7 @@ impl cursive::View for BootScreen {
                 // every queued callback before it draws once, so clearing the flag
                 // from here would undo it without a frame in between and nothing
                 // would be sent. One poll interval is enough to get that frame.
-                crate::job::detach("tui-unblank", move || {
+                let _ = std::thread::Builder::new().name("tui-unblank".into()).spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(60));
                     let _ = again.send(Box::new(|siv: &mut Cursive| {
                         siv.call_on_name(NAME, |s: &mut BootScreen| {

@@ -5,7 +5,7 @@
 //! output from the device. The entries are pinned against real files for the same
 //! reason: which kernel a row boots is decided by what is read out of them.
 
-use flipper_ui::boot;
+use flipper_sys::boot;
 
 /// `list-profiles` output as the device prints it, booted marker and all.
 const LISTING: &str = "\

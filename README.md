@@ -47,7 +47,7 @@ So, in the terms the rest of the org states this in:
 | `crates/flipper-ui/tokens.toml` | Every colour, offset, radius, timing and count. The single source of truth. |
 | `crates/flipper-ui/build.rs` | Generates the Slint theme from it, and compiles the components. |
 | `crates/flipper-ui/ui/` | `root.slint` (the one window), `idle.slint`, `list.slint`, `statusbar.slint`, `frame.slint`. |
-| `crates/flipper-host/` | Apps: finding them without running them, starting them, the socket they ask flipctl on, and hosting their windows. flipper-ui re-exports it. |
+| `crates/flipper-host/` | Apps: finding them without running them, starting them, the socket they ask flipctl on, and hosting their windows. |
 | `crates/flipper-host/src/app.rs` | An app's manifest, what it needs installed, and how it is launched. |
 | `crates/flipper-host/src/bundle.rs` | The `~/Apps` walk, and the AppImages in it: read without being run, remembered by stamp. |
 | `crates/flipper-host/src/script.rs` | A script as an app: the manifest in its head, and the runtime it is run through. |
@@ -59,7 +59,7 @@ So, in the terms the rest of the org states this in:
 | `crates/flipper-gfx/` | What the panel is drawn with: grey pixels, the bitmap fonts, the Rust theme generated from `tokens.toml`, the keys, Slint's software renderer glue. flipper-ui re-exports it. |
 | `crates/flipper-gfx/src/kms.rs` | DRM/KMS panel sink. |
 | `crates/flipper-gfx/src/evdev.rs` | Raw evdev button reader, no libinput. |
-| `crates/flipper-sys/` | The system, read and changed: network, power, modems, boot profiles and updates. Nothing drawn and nothing hosted. flipper-ui re-exports it. |
+| `crates/flipper-sys/` | The system, read and changed: network, power, modems, boot profiles and updates. Nothing drawn and nothing hosted. |
 | `crates/flipper-sys/src/status.rs` | Live battery, temperatures, power, hostname, profile and addresses, from sysfs and procfs. |
 | `crates/flipper-log/` | Log lines to the kernel log, one write each, for every crate here. |
 | `crates/flipper-tokens/` | The theme generators, as a library both flipctl's build script and an app's can call. |

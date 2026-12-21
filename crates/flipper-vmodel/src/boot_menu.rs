@@ -715,6 +715,15 @@ impl BootMenu {
         &self.profiles
     }
 
+    /// What a new name for profile `name` has to get past, for a field that checks
+    /// it as it is typed.
+    pub fn rename_rules(&self, name: &str) -> RenameRules {
+        RenameRules {
+            being: Profile { name: name.into(), ..Default::default() },
+            profiles: self.profiles.clone(),
+        }
+    }
+
     /// The profile under the cursor.
     pub fn selected_profile(&self) -> Option<&Profile> {
         self.profiles.get(self.selected as usize)
@@ -1992,6 +2001,23 @@ impl BootMenu {
                 .get(&(profile.dev.clone(), profile.name.clone()))
                 .map(|space| boot::size_parts(&space.unique)),
         }
+    }
+}
+
+/// The gate a rename has to pass, the panel's and the terminal's alike.
+///
+/// A copy rather than a borrow: the profiles belong to the loop that owns the menu,
+/// and the terminal's field checks on its own thread.
+pub struct RenameRules {
+    /// The profile being renamed, which is not a clash with itself.
+    being: Profile,
+    profiles: Vec<Profile>,
+}
+
+impl RenameRules {
+    /// Why `text` will not do as the name, or empty when it will.
+    pub fn check(&self, text: &str) -> String {
+        boot::rename_warning(text, &self.being, &self.profiles)
     }
 }
 

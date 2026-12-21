@@ -12,7 +12,7 @@ use crate::screens::apply_boot;
 #[cfg(all(feature = "device", feature = "wayland"))]
 use crate::switcher::grey_image;
 #[cfg(feature = "device")]
-use flipper_ui::source::Source;
+use flipper_sys::source::Source;
 #[cfg(feature = "device")]
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
@@ -247,7 +247,7 @@ pub(crate) enum KbFor {
     #[cfg(feature = "wayland")]
     App {
         name: String,
-        asked: flipper_ui::ipc::Pending,
+        asked: flipper_host::ipc::Pending,
         over: flipper_ui::ui::Screen,
     },
 }
@@ -274,16 +274,16 @@ const USB_ASK_ON_PLUG: bool = false;
 /// wants it. The kernel's events are only a signal. The port is read once they
 /// settle, which is after the contract is in place.
 pub(crate) struct UsbAsk {
-    pub(crate) watch: flipper_ui::usb_pd::Watch,
+    pub(crate) watch: flipper_sys::usb_pd::Watch,
     /// Steers the source while charging; paused while the popup changes the port.
-    pub(crate) charging: flipper_ui::charging::Charging,
+    pub(crate) charging: flipper_sys::charging::Charging,
     /// Read at startup too: a reboot puts the port back on the 5V set, so whatever
     /// is plugged in at boot is asked about again.
     pub(crate) settle: Option<std::time::Instant>,
     pub(crate) asked: bool,
-    pub(crate) question: Option<(flipper_vmodel::popup::Choice, flipper_ui::usb_pd::Port)>,
+    pub(crate) question: Option<(flipper_vmodel::popup::Choice, flipper_sys::usb_pd::Port)>,
     pub(crate) dirty: bool,
-    pub(crate) applying: Option<flipper_ui::job::Job<Result<(), String>>>,
+    pub(crate) applying: Option<flipper_sys::job::Job<Result<(), String>>>,
 }
 
 #[cfg(feature = "device")]
@@ -296,7 +296,7 @@ impl crate::panel::Shell {
         }
         if self.usb.settle.is_some_and(|at| Instant::now() >= at) {
             self.usb.settle = None;
-            if let Some(port) = flipper_ui::usb_pd::Port::read() {
+            if let Some(port) = flipper_sys::usb_pd::Port::read() {
                 if port.partner.is_none() {
                     self.usb.asked = false;
                     // Unplugged mid-question: nothing is left to answer it about.
@@ -327,7 +327,7 @@ impl crate::panel::Shell {
         }
         if let Some(job) = self.usb.applying.as_ref() {
             match job.poll() {
-                flipper_ui::job::Poll::Ready(result) => {
+                flipper_sys::job::Poll::Ready(result) => {
                     self.usb.applying = None;
                     self.usb.settle = Some(Instant::now());
                     if let Err(e) = result {
@@ -340,15 +340,15 @@ impl crate::panel::Shell {
                         });
                     }
                 }
-                flipper_ui::job::Poll::Pending => {}
-                flipper_ui::job::Poll::Lost => self.usb.applying = None,
+                flipper_sys::job::Poll::Pending => {}
+                flipper_sys::job::Poll::Lost => self.usb.applying = None,
             }
         }
     }
 
     /// Put the question up, over whatever is on the panel. Over an app, the app's
     /// last frame goes under the wash and the panel is ours until it is answered.
-    pub(crate) fn ask_usb_power(&mut self, port: flipper_ui::usb_pd::Port) {
+    pub(crate) fn ask_usb_power(&mut self, port: flipper_sys::usb_pd::Port) {
         #[cfg(feature = "wayland")]
         {
             let backdrop = self
@@ -616,7 +616,7 @@ impl crate::panel::Shell {
         &mut self,
         slot: Option<usize>,
         choice: flipper_vmodel::popup::Choice,
-        port: flipper_ui::usb_pd::Port,
+        port: flipper_sys::usb_pd::Port,
     ) {
         self.usb.dirty = true;
         // The app underneath, if any, takes the panel back with its
@@ -631,10 +631,10 @@ impl crate::panel::Shell {
             {
                 eprintln!("usb power      {pick:?}");
                 let charging = self.usb.charging.handle();
-                self.usb.applying = Some(flipper_ui::job::Job::once("usb-power", move || {
+                self.usb.applying = Some(flipper_sys::job::Job::once("usb-power", move || {
                     // Past two PD requests, each of which may take 10s.
                     let applied = if charging.pause(Duration::from_secs(25)) {
-                        flipper_ui::usb_pd::apply(&port, &pick)
+                        flipper_sys::usb_pd::apply(&port, &pick)
                     } else {
                         Err("the charging policy did not hand the port back".into())
                     };
@@ -687,7 +687,7 @@ impl crate::panel::Shell {
             {
                 if let Some(card) = m.card() {
                     let switched = if self.effects.allow(format!("sim {}", card.other().name())) {
-                        flipper_ui::simsel::set(card.other())
+                        flipper_sys::simsel::set(card.other())
                     } else {
                         Ok(())
                     };
@@ -699,7 +699,7 @@ impl crate::panel::Shell {
                             if let Some(dev) =
                                 m.physdev().filter(|_| self.effects.allow("modem reset"))
                             {
-                                flipper_ui::modem_manager::reset(&dev);
+                                flipper_sys::modem_manager::reset(&dev);
                             }
                             m.page = flipper_vmodel::modem::Page::Main;
                             self.show_detail();
@@ -721,7 +721,9 @@ impl crate::panel::Shell {
         } else if slot == Some(4) && d.act == DialogAct::ClearAirplane {
             self.net.set_airplane(false);
             if self.effects.allow("modem reset all") {
-                flipper_ui::modem_manager::reset_all_after(flipper_ui::modem_manager::RADIO_SETTLE);
+                flipper_sys::modem_manager::reset_all_after(
+                    flipper_sys::modem_manager::RADIO_SETTLE,
+                );
             }
             // menu.js proceeds to the action the dialog interrupted.
             self.open_detail(menu::Detail::Modem);
@@ -739,7 +741,7 @@ impl crate::panel::Shell {
             .filter(|offer| {
                 slot == Some(4) && self.effects.allow(format!("install {}", offer.name))
             }) {
-                use flipper_ui::catalogue::{needs, Needs};
+                use flipper_host::catalogue::{needs, Needs};
                 let offers = match &self.mgr.shop {
                     Shop::Open(offers) => offers.as_slice(),
                     _ => &[],
@@ -752,18 +754,18 @@ impl crate::panel::Shell {
                 let total: u64 = queue.iter().map(|q| q.size).sum();
                 let of = queue.len();
                 let first = queue[0].name.clone();
-                let root = flipper_ui::app::root();
-                let job = flipper_ui::job::Job::stream("app-install", move |tell| {
+                let root = flipper_host::app::root();
+                let job = flipper_sys::job::Job::stream("app-install", move |tell| {
                     for (i, item) in queue.iter().enumerate() {
                         tell.send(Step::Begin(item.name.clone(), i, of));
                         let mut failed = None;
-                        flipper_ui::catalogue::install(item, &root, |p| {
+                        flipper_host::catalogue::install(item, &root, |p| {
                             match p {
-                                flipper_ui::fetch::Progress::Fetching(so_far, all) => {
+                                flipper_sys::fetch::Progress::Fetching(so_far, all) => {
                                     tell.send(Step::Fetching(so_far, all));
                                 }
-                                flipper_ui::fetch::Progress::Failed(e) => failed = Some(e),
-                                flipper_ui::fetch::Progress::Ready(_) => {}
+                                flipper_sys::fetch::Progress::Failed(e) => failed = Some(e),
+                                flipper_sys::fetch::Progress::Ready(_) => {}
                             };
                         });
                         if let Some(e) = failed {
@@ -812,7 +814,8 @@ impl crate::panel::Shell {
                         Ok(()) => {
                             eprintln!("apps           {} uninstalled", app.name);
                             self.deck.recents.close(&app.name);
-                            self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
+                            self.app_list.apps =
+                                flipper_host::bundle::discover_all(&self.app_roots);
                             self.app_list.dirty = true;
                             // The Install tab marks what is already here,
                             // so removing something makes its rows wrong:
@@ -871,9 +874,9 @@ pub(crate) fn kb_warning(
 ) -> String {
     match purpose {
         KbFor::Profile(name) => {
-            let being = flipper_ui::boot::Profile { name: name.clone(), ..Default::default() };
+            let being = flipper_sys::boot::Profile { name: name.clone(), ..Default::default() };
             let existing = boot_screen.menu.as_ref().map(|m| m.profiles()).unwrap_or(&[]);
-            flipper_ui::boot::rename_warning(text, &being, existing)
+            flipper_sys::boot::rename_warning(text, &being, existing)
         }
         KbFor::Passphrase { error, .. } if !error.is_empty() => error.clone(),
         KbFor::Passphrase { .. } => flipper_vmodel::wifi::passphrase_warning(text).into(),
