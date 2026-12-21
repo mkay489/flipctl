@@ -2469,7 +2469,13 @@ impl crate::panel::Shell {
                 if let Some(Live::Modem(m)) = self.detail_page.live.as_ref() {
                     if m.has_switch() {
                         let block = !flipper_ui::modem_manager::m2_blocked();
-                        match flipper_ui::modem_manager::set_m2_blocked(block) {
+                        let switched = if self.effects.allow(format!("modem radio blocked {block}"))
+                        {
+                            flipper_ui::modem_manager::set_m2_blocked(block)
+                        } else {
+                            Ok(())
+                        };
+                        match switched {
                             Ok(()) => {
                                 eprintln!(
                                     "modem          radio {}",
@@ -2478,10 +2484,12 @@ impl crate::panel::Shell {
                                 // Back on, it searches for a network afresh.
                                 if let Some(dev) = (!block).then(|| m.physdev()).flatten() {
                                     m.switched();
-                                    flipper_ui::modem_manager::reset_after(
-                                        &dev,
-                                        flipper_ui::modem_manager::RADIO_SETTLE,
-                                    );
+                                    if self.effects.allow("modem reset") {
+                                        flipper_ui::modem_manager::reset_after(
+                                            &dev,
+                                            flipper_ui::modem_manager::RADIO_SETTLE,
+                                        );
+                                    }
                                 }
                             }
                             Err(e) => eprintln!("modem          radio switch: {e}"),
@@ -2631,7 +2639,9 @@ impl crate::panel::Shell {
                 if let Some(Live::Profile(p)) = self.detail_page.live.as_ref() {
                     if matches!(p.finished(), Some(flipper_ui::profile_update::Step::Done(_))) {
                         eprintln!("action         reboot after profile update");
-                        flipper_ui::system::reboot();
+                        if self.effects.allow("reboot") {
+                            flipper_ui::system::reboot();
+                        }
                     } else if p.forced() {
                         if let Some(n) = p.chosen_number() {
                             self.modal.dialog =
@@ -2646,7 +2656,7 @@ impl crate::panel::Shell {
                                     act: DialogAct::ForceUpdate,
                                 });
                         }
-                    } else if p.start_update() {
+                    } else if self.effects.allow("profile update") && p.start_update() {
                         eprintln!("action         profile update starting");
                         self.detail_page.dirty = true;
                     }
@@ -2674,7 +2684,13 @@ impl crate::panel::Shell {
                 }
             }
             FlipperKey::Run => {
-                if let Some(rx) = self.detail_page.live.as_ref().and_then(|l| l.start_update()) {
+                if let Some(rx) = self
+                    .detail_page
+                    .live
+                    .as_ref()
+                    .filter(|_| self.effects.allow("component update"))
+                    .and_then(|l| l.start_update())
+                {
                     self.detail_page.applying = Applying::Fetching(0, 0);
                     self.detail_page.apply_rx = Some(rx);
                     eprintln!("action         update starting");

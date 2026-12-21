@@ -115,6 +115,44 @@ pub(crate) enum Turn {
     Next,
 }
 
+/// Whether an action reaches the machine: a reboot, a launch, a setting written.
+///
+/// Live in the binary. A test drives the shell with it off, and reads back what the
+/// shell would have done instead of rebooting the host it runs on.
+#[cfg(all(feature = "device", feature = "slint"))]
+pub(crate) struct Effects {
+    recorded: Option<Vec<String>>,
+}
+
+#[cfg(all(feature = "device", feature = "slint"))]
+impl Effects {
+    pub(crate) fn live() -> Self {
+        Self { recorded: None }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recorded() -> Self {
+        Self { recorded: Some(Vec::new()) }
+    }
+
+    /// Whether to do `what` for real. A test is told no, and `what` is noted.
+    pub(crate) fn allow(&mut self, what: impl Into<String>) -> bool {
+        match self.recorded.as_mut() {
+            None => true,
+            Some(done) => {
+                done.push(what.into());
+                false
+            }
+        }
+    }
+
+    /// What was asked for and not done, oldest first.
+    #[cfg(test)]
+    pub(crate) fn done(&self) -> &[String] {
+        self.recorded.as_deref().unwrap_or_default()
+    }
+}
+
 /// Everything the loop knows about what is on the panel and what it is doing.
 #[cfg(all(feature = "device", feature = "slint"))]
 pub(crate) struct Shell {
@@ -161,6 +199,24 @@ pub(crate) struct Shell {
     pub(crate) sink: Option<PanelOut>,
     #[cfg(feature = "remote")]
     pub(crate) web: crate::web::Web,
+    pub(crate) effects: Effects,
+    /// The folders apps are found in.
+    pub(crate) app_roots: Vec<std::path::PathBuf>,
+}
+
+/// What a shell is built over that a test replaces: the window, the sources that
+/// watch the machine, the apps, and whether its actions reach the machine.
+#[cfg(all(feature = "device", feature = "slint"))]
+struct Outside {
+    window: std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
+    net: flipper_ui::net::NetSource,
+    usb_watch: flipper_ui::usb_pd::Watch,
+    charging: flipper_ui::charging::Charging,
+    /// When to read the USB-C port first, or never.
+    usb_settle: Option<std::time::Instant>,
+    /// The folders apps are found in, the later one winning a name both hold.
+    app_roots: Vec<std::path::PathBuf>,
+    effects: Effects,
 }
 
 #[cfg(all(feature = "device", feature = "slint"))]
@@ -173,9 +229,71 @@ impl Shell {
         buzz: Option<flipper_ui::haptic::Haptic>,
         #[cfg(feature = "remote")] web: crate::web::Web,
     ) -> Self {
+        let outside = Outside {
+            window: flipper_ui::slint_render::FlipperSlintPlatform::install(),
+            net: flipper_ui::net::NetSource::spawn(),
+            usb_watch: flipper_ui::usb_pd::Watch::spawn(),
+            charging: flipper_ui::charging::Charging::spawn(),
+            usb_settle: Some(std::time::Instant::now()),
+            app_roots: flipper_ui::app::roots(),
+            effects: Effects::live(),
+        };
+        Self::over(
+            sink,
+            pad,
+            buzz,
+            #[cfg(feature = "remote")]
+            web,
+            outside,
+        )
+    }
+
+    /// A shell for a test: no panel, no buttons, sources that watch nothing, apps
+    /// found in `app_roots`, and actions recorded rather than done.
+    #[cfg(test)]
+    pub(crate) fn for_test(app_roots: Vec<std::path::PathBuf>) -> Self {
+        thread_local! {
+            // Slint takes one platform per thread, and a test may build several shells.
+            static WINDOW: std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow> =
+                flipper_ui::slint_render::FlipperSlintPlatform::install();
+        }
+        let outside = Outside {
+            window: WINDOW.with(|w| w.clone()),
+            net: flipper_ui::net::NetSource::inert(flipper_ui::net::Net::default()),
+            usb_watch: flipper_ui::usb_pd::Watch::inert(),
+            charging: flipper_ui::charging::Charging::inert(),
+            usb_settle: None,
+            app_roots,
+            effects: Effects::recorded(),
+        };
+        #[cfg(feature = "remote")]
+        let web = crate::web::Web {
+            view: None,
+            remote: None,
+            assets_dir: std::path::PathBuf::new(),
+            peer: None,
+            rebind: std::time::Instant::now(),
+            app_frame_seen: Vec::new(),
+        };
+        Self::over(
+            None,
+            None,
+            None,
+            #[cfg(feature = "remote")]
+            web,
+            outside,
+        )
+    }
+
+    fn over(
+        sink: Option<PanelOut>,
+        pad: Option<flipper_ui::evdev::TouchpadSource>,
+        buzz: Option<flipper_ui::haptic::Haptic>,
+        #[cfg(feature = "remote")] web: crate::web::Web,
+        outside: Outside,
+    ) -> Self {
         use std::time::{Duration, Instant};
 
-        use flipper_ui::slint_render::FlipperSlintPlatform;
         use flipper_ui::theme::timing;
         use flipper_ui::ui::Screen;
         #[cfg(feature = "wayland")]
@@ -189,9 +307,9 @@ impl Shell {
         use crate::switcher::Deck;
         use crate::{detail, menu, wifi};
 
-        let radios = flipper_ui::net::NetSource::spawn();
+        let radios = outside.net;
         Shell {
-            window: FlipperSlintPlatform::install(),
+            window: outside.window,
             screen: menu::build(),
             home: Home {
                 idle: flipper_ui::status::Idle::read_all(),
@@ -204,7 +322,7 @@ impl Shell {
                 talk_fresh: true,
             },
             app_list: AppList {
-                apps: flipper_ui::bundle::discover_all(&flipper_ui::app::roots()),
+                apps: flipper_ui::bundle::discover_all(&outside.app_roots),
                 selected: 0i32,
                 path: Vec::new(),
                 scroll: 0i32,
@@ -321,9 +439,9 @@ impl Shell {
                 wl_held: Vec::new(),
             },
             usb: UsbAsk {
-                watch: flipper_ui::usb_pd::Watch::spawn(),
-                charging: flipper_ui::charging::Charging::spawn(),
-                settle: Some(Instant::now()),
+                watch: outside.usb_watch,
+                charging: outside.charging,
+                settle: outside.usb_settle,
                 asked: false,
                 question: None,
                 dirty: false,
@@ -340,6 +458,8 @@ impl Shell {
             sink,
             #[cfg(feature = "remote")]
             web,
+            effects: outside.effects,
+            app_roots: outside.app_roots,
         }
     }
 }

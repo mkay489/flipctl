@@ -548,6 +548,9 @@ impl crate::panel::Shell {
     /// Install and the log's Retry come through here, so a retry cannot drift from a
     /// first attempt.
     pub(crate) fn start_install(&mut self, idx: i32, m: flipper_ui::app::Missing) {
+        if !self.effects.allow(format!("install what app {idx} needs")) {
+            return;
+        }
         let (log_tx, log_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let mine = m.clone();
@@ -952,13 +955,18 @@ impl crate::panel::Shell {
                                 {
                                     let args =
                                         take_args(&mut self.hosting.launch_args, &entry.name);
-                                    self.hosting.wl_front = start_hosted(
-                                        entry,
-                                        &self.app_list.apps,
-                                        &mut self.hosting.host,
-                                        &mut self.hosting.wl_apps,
-                                        &args,
-                                    );
+                                    self.hosting.wl_front =
+                                        if self.effects.allow(format!("start {}", entry.name)) {
+                                            start_hosted(
+                                                entry,
+                                                &self.app_list.apps,
+                                                &mut self.hosting.host,
+                                                &mut self.hosting.wl_apps,
+                                                &args,
+                                            )
+                                        } else {
+                                            None
+                                        };
                                     self.hosting.wl_since = Instant::now();
                                     self.hosting.wl_drawn = false;
                                     self.hosting.wl_fresh = true;
@@ -1042,8 +1050,7 @@ impl crate::panel::Shell {
             _ => &[],
         };
         if let Some(offer) = offers.get(self.mgr.selected as usize) {
-            let roots = flipper_ui::app::roots();
-            self.modal.dialog = Some(if offer.present(&roots) {
+            self.modal.dialog = Some(if offer.present(&self.app_roots) {
                 // Nothing to ask, so it goes by itself like the others.
                 let lines = vec![offer.name.clone(), "is already installed".into()];
                 self.modal.notice = Some((
@@ -1161,13 +1168,18 @@ impl crate::panel::Shell {
                             #[cfg(feature = "wayland")]
                             {
                                 let args = take_args(&mut self.hosting.launch_args, &entry.name);
-                                self.hosting.wl_front = start_hosted(
-                                    entry,
-                                    &self.app_list.apps,
-                                    &mut self.hosting.host,
-                                    &mut self.hosting.wl_apps,
-                                    &args,
-                                );
+                                self.hosting.wl_front =
+                                    if self.effects.allow(format!("start {}", entry.name)) {
+                                        start_hosted(
+                                            entry,
+                                            &self.app_list.apps,
+                                            &mut self.hosting.host,
+                                            &mut self.hosting.wl_apps,
+                                            &args,
+                                        )
+                                    } else {
+                                        None
+                                    };
                                 self.hosting.wl_since = Instant::now();
                                 self.hosting.wl_drawn = false;
                                 self.hosting.wl_fresh = true;
@@ -1272,7 +1284,7 @@ impl crate::panel::Shell {
             match rx.try_recv() {
                 Ok(Ok(offers)) => {
                     eprintln!("apps           catalogue: {} on offer", offers.len());
-                    self.mgr.offers = offer_labels(&offers, &flipper_ui::app::roots());
+                    self.mgr.offers = offer_labels(&offers, &self.app_roots);
                     self.mgr.pickable = true;
                     self.mgr.shop = Shop::Open(offers);
                     self.mgr.dirty = true;
@@ -1355,11 +1367,10 @@ impl crate::panel::Shell {
                     // Whatever happened, something may now be on disk that was not
                     // before: a queue can fail on its second file with its first one
                     // installed, so the lists are rebuilt either way.
-                    self.app_list.apps =
-                        flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+                    self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
                     self.app_list.dirty = true;
                     if let Shop::Open(offers) = &self.mgr.shop {
-                        self.mgr.offers = offer_labels(offers, &flipper_ui::app::roots());
+                        self.mgr.offers = offer_labels(offers, &self.app_roots);
                     }
                     self.mgr.dirty = true;
                     self.modal.dialog = match outcome {
@@ -1511,7 +1522,7 @@ impl crate::panel::Shell {
                 continue;
             }
             // A file copied a second ago is listed too.
-            self.app_list.apps = flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+            self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
             self.app_list.dirty = true;
             let at = match self.app_list.apps.iter().position(|a| a.bundle == path) {
                 Some(at) => at,

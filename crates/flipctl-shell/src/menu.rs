@@ -707,7 +707,11 @@ impl crate::panel::Shell {
             .iter()
             .map(|(menu, sel, _)| rows(menu).get(*sel as usize).copied())
             .collect();
-        flipper_ui::settings::set_debug_mode(on);
+        if self.effects.allow(format!("save debug mode {on}")) {
+            flipper_ui::settings::set_debug_mode(on);
+        } else {
+            flipper_ui::settings::hold_debug_mode(on);
+        }
         eprintln!("settings       debug mode {}", if on { "on" } else { "off" });
         for ((menu, sel, scroll), row) in self.nav.stack.iter_mut().zip(held) {
             let Some(row) = row else { continue };
@@ -730,7 +734,7 @@ impl crate::panel::Shell {
             _ => {
                 self.net.set_airplane(!self.net_now.airplane);
                 // Back on, every modem starts its search afresh.
-                if self.net_now.airplane {
+                if self.net_now.airplane && self.effects.allow("modem reset all") {
                     flipper_ui::modem_manager::reset_all_after(
                         flipper_ui::modem_manager::RADIO_SETTLE,
                     );
@@ -809,7 +813,7 @@ impl crate::panel::Shell {
                 let up = event.key == FlipperKey::Right;
                 if let Some(now) = flipper_ui::leds::read(group) {
                     let next = flipper_ui::leds::step(now, up);
-                    if next != now {
+                    if next != now && self.effects.allow(format!("led {group:?} {next}")) {
                         flipper_ui::leds::set(group, next);
                         self.nav.arrow = Some((
                             if up { 2 } else { 1 },
@@ -822,7 +826,9 @@ impl crate::panel::Shell {
             (true, FlipperKey::Ok) | (true, FlipperKey::Run) if led.is_some() => {}
             (true, FlipperKey::Left) | (true, FlipperKey::Right) if anim.is_some() => {
                 let up = event.key == FlipperKey::Right;
-                if flipper_ui::net_leds::step(anim.unwrap(), up) {
+                if self.effects.allow(format!("led animation {} step", anim.unwrap().label()))
+                    && flipper_ui::net_leds::step(anim.unwrap(), up)
+                {
                     self.nav.arrow = Some((
                         if up { 2 } else { 1 },
                         Instant::now() + Duration::from_millis(timing::CHEVRON_FLASH_MS as u64),
@@ -857,7 +863,9 @@ impl crate::panel::Shell {
         let visible = rows(self.nav.stack.last().unwrap().0);
         if let Some(Act::Anim(p)) = visible.get(self.nav.selected as usize).map(|r| &r.act) {
             eprintln!("action         led preview {}", p.label());
-            flipper_ui::net_leds::preview(*p);
+            if self.effects.allow(format!("led preview {}", p.label())) {
+                flipper_ui::net_leds::preview(*p);
+            }
         }
     }
 
@@ -889,7 +897,7 @@ impl crate::panel::Shell {
                 // is what earns a card. It stays in the stack until Close
                 // or Kill, the same as a tracked submenu.
                 self.deck.recents.open(MANAGER_TITLE, flipper_ui::switcher::Kind::Screen);
-                self.app_list.apps = flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+                self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
                 self.app_list.dirty = true;
                 self.mgr.install = false;
                 self.mgr.selected = 0;
@@ -912,7 +920,7 @@ impl crate::panel::Shell {
                 // Read the folder again: a bundle copied onto the
                 // device between two visits belongs in this list.
                 let scan = Instant::now();
-                self.app_list.apps = flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+                self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
                 self.app_list.dirty = true;
                 eprintln!(
                     "apps           {} found in {:.1}ms",
@@ -977,7 +985,9 @@ impl crate::panel::Shell {
                 self.press.cancel();
                 eprintln!("screen         wi-fi");
             }
-            Act::Boot => {
+            // The boot menu arms and boots on threads of its own, so a test never
+            // opens it.
+            Act::Boot if self.effects.allow("boot menu") => {
                 // The menu owns its own state, including the read it
                 // starts here.
                 //
@@ -997,20 +1007,27 @@ impl crate::panel::Shell {
                 self.screen.set_screen(Screen::Boot);
                 eprintln!("screen         boot menu");
             }
+            Act::Boot => {}
             Act::Reboot => {
                 eprintln!("action         reboot");
-                flipper_ui::system::reboot();
+                if self.effects.allow("reboot") {
+                    flipper_ui::system::reboot();
+                }
             }
             Act::Shutdown => {
                 eprintln!("action         shutdown");
-                flipper_ui::system::shutdown();
+                if self.effects.allow("shutdown") {
+                    flipper_ui::system::shutdown();
+                }
             }
             // Nothing to draw while this happens: the handover stops
             // us, so the last frame on the panel is this menu until
             // cog takes over.
             Act::Flipctl2 => {
                 eprintln!("action         flipctl2");
-                flipper_ui::old_flipctl_loader::start();
+                if self.effects.allow("flipctl2") {
+                    flipper_ui::old_flipctl_loader::start();
+                }
             }
             // Say so rather than doing nothing: a row that swallows
             // the key looks like a bug.
@@ -1030,7 +1047,9 @@ impl crate::panel::Shell {
             // Changed in place by the key itself, with no flash to wait out.
             Act::Airplane | Act::DebugMode | Act::Led(_) | Act::Anim(_) => {}
             Act::AnimReset => {
-                flipper_ui::net_leds::reset();
+                if self.effects.allow("led animation defaults") {
+                    flipper_ui::net_leds::reset();
+                }
                 eprintln!("action         led animation defaults");
                 apply_menu(&self.screen, self.nav.stack.last().unwrap().0, &self.net_now);
             }
@@ -1064,7 +1083,7 @@ impl crate::panel::Shell {
             // over.
             #[cfg(feature = "wayland")]
             if self.net_now.portal && !was {
-                self.app_list.apps = flipper_ui::bundle::discover_all(&flipper_ui::app::roots());
+                self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
                 self.app_list.dirty = true;
                 let browser = self
                     .app_list
