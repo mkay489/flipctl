@@ -68,6 +68,12 @@ impl Shell {
             Outcome::Moved => self.show_detail(),
             Outcome::Do(effect) => self.perform(effect),
             Outcome::Fetch(Fetch::WifiDetails(name)) => self.wifi_details(name),
+            Outcome::Fetch(Fetch::Catalogue) => {
+                self.catalogue = Some(flipper_sys::job::Job::once(
+                    "catalogue",
+                    flipper_host::catalogue::fetch_index,
+                ))
+            }
         }
     }
 

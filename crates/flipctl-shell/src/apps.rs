@@ -125,8 +125,14 @@ pub(crate) fn apply_app_list(
     let items: Vec<flipper_ui::ui::ListItem> = rows
         .iter()
         .map(|row| {
-            let (picture, frames) =
-                row.icon.as_deref().and_then(icon_cached).unwrap_or((Default::default(), 1));
+            // A folder's icon is a file in the folder, found where it is drawn.
+            let folder = row.folder.then(|| flipper_host::app::folder_icon(path, &row.label));
+            let (picture, frames) = folder
+                .flatten()
+                .as_deref()
+                .or(row.icon.as_deref())
+                .and_then(icon_cached)
+                .unwrap_or((Default::default(), 1));
             let icon = row.folder || picture.size().width > 0;
             let label = flipper_vmodel::layout::menu_label(
                 &row.label,
@@ -166,6 +172,35 @@ pub(crate) fn apply_app_list(
         buttons.iter().map(|h| slint::SharedString::from(h.as_str())).collect::<Vec<_>>(),
     )));
 }
+
+/// What an install sends back as it runs. One thread takes the whole queue, so a
+/// script and the runtime it needs are one operation that either finishes or does
+/// not, rather than two a person has to sequence.
+pub(crate) enum Step {
+    /// Starting on this one, of a queue this long.
+    Begin(String, usize, usize),
+    /// Bytes so far and bytes expected, for the file in hand.
+    Fetching(u64, u64),
+    Failed(String),
+    /// Every file in the queue arrived and passed its checksum.
+    Done,
+}
+
+/// An install under way: what it is fetching and how far it has got.
+pub(crate) struct Installing {
+    /// The name on the dialog, which is the file being fetched right now.
+    pub(crate) name: String,
+    /// Which of how many, so a two-file install says so.
+    pub(crate) at: usize,
+    pub(crate) of: usize,
+    pub(crate) so_far: u64,
+    pub(crate) total: u64,
+    pub(crate) job: Job<Step>,
+}
+
+/// The App Manager's read of the catalogue.
+pub(crate) type CatalogueJob =
+    Job<Result<Vec<flipper_host::catalogue::Listing>, flipper_host::catalogue::Unavailable>>;
 
 /// Installing an app's dependencies.
 ///
@@ -334,7 +369,7 @@ impl crate::panel::Shell {
         self.app_list.scroll = 0;
         apply_app_list(
             &self.screen,
-            &app_labels(&self.app_list.apps, &rows, &self.app_list.path),
+            &app_labels(&self.app_list.apps, &rows),
             self.app_list.selected,
             &EMPTY_BUTTONS,
             self.app_list.scroll,
@@ -797,36 +832,19 @@ impl crate::panel::Shell {
 
     /// The catalogue, once the thread that asked for it has an answer.
     pub(crate) fn shop_tick(&mut self) {
-        if let Shop::Opening(job) = &self.mgr.shop {
-            match job.poll() {
-                Poll::Ready(Ok(offers)) => {
-                    eprintln!("apps           catalogue: {} on offer", offers.len());
-                    self.mgr.offers = offer_labels(&offers, &self.app_roots);
-                    self.mgr.pickable = true;
-                    self.mgr.shop = Shop::Open(offers);
-                    self.mgr.dirty = true;
-                }
-                Poll::Ready(Err(e)) => {
-                    eprintln!("apps           catalogue: {e:?}");
-                    self.mgr.offers = offer_notice(&e.short());
-                    self.mgr.pickable = false;
-                    self.mgr.shop = Shop::Shut;
-                    self.mgr.dirty = true;
-                }
-                Poll::Pending => {}
-                Poll::Lost => {
-                    self.mgr.offers = offer_notice("the app catalogue did not answer");
-                    self.mgr.pickable = false;
-                    self.mgr.shop = Shop::Shut;
-                    self.mgr.dirty = true;
-                }
-            }
-        }
+        let Some(job) = &self.catalogue else { return };
+        let answer = match job.poll() {
+            Poll::Ready(answer) => Some(answer),
+            Poll::Pending => return,
+            Poll::Lost => None,
+        };
+        self.catalogue = None;
+        self.mgr.catalogue(answer, &self.app_roots);
     }
 
     /// An install under way, shown in the dialog it was confirmed in.
     pub(crate) fn install_tick(&mut self) {
-        if let Some(inst) = &mut self.mgr.installing {
+        if let Some(inst) = &mut self.installing {
             use flipper_host::app::human_size;
             let mut ended = None;
             loop {
@@ -879,7 +897,7 @@ impl crate::panel::Shell {
                 }
                 Some(outcome) => {
                     let name = inst.name.clone();
-                    self.mgr.installing = None;
+                    self.installing = None;
                     // Whatever happened, something may now be on disk that was not
                     // before: a queue can fail on its second file with its first one
                     // installed, so the lists are rebuilt either way.

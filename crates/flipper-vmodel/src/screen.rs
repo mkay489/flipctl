@@ -50,6 +50,8 @@ pub enum Outcome {
 pub enum Fetch {
     /// One saved Wi-Fi profile's settings, by its connection name.
     WifiDetails(String),
+    /// The app catalogue's index, for the App Manager's Install tab.
+    Catalogue,
 }
 
 /// A screen to go to.

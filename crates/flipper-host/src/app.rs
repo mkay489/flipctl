@@ -678,6 +678,24 @@ pub fn install(missing: &Missing, mut log: impl FnMut(String)) -> Result<(), Str
     Ok(())
 }
 
+/// A folder's own icon, which is a PNG called `icon.png` inside it.
+///
+/// The same shape a bundle's icon has, animated strip and all, so a folder says what
+/// it is the way an app does rather than by a rule written in here about its name.
+pub fn folder_icon(path: &[String], name: &str) -> Option<std::path::PathBuf> {
+    // A folder can be in either root, and so can its icon: the shipped Test Tools
+    // carries one, and a folder of the user's own beside it carries its own. Asked
+    // in the same order a duplicate app is resolved, so the later root answers first.
+    roots().iter().rev().find_map(|root| {
+        let mut dir = root.clone();
+        for step in path {
+            dir.push(step);
+        }
+        let icon = dir.join(name).join("icon.png");
+        icon.is_file().then_some(icon)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

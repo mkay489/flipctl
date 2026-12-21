@@ -2,10 +2,10 @@
 //! and what a key on them asks for. Starting an app and installing one are the
 //! shell's.
 
-use crate::screen::Outcome;
+use crate::screen::{Fetch, Outcome};
 use flipper_gfx::key::{FlipperKey, KeyEvent};
 use flipper_gfx::theme::count::LIST_VISIBLE_ROWS;
-use flipper_sys::job::Job;
+use flipper_host::catalogue::{Listing, Unavailable};
 
 /// One row of the app list.
 ///
@@ -58,36 +58,16 @@ pub struct AppLabel {
     pub folder: bool,
 }
 
-/// A folder's own icon, which is a PNG called `icon.png` inside it.
-///
-/// The same shape a bundle's icon has, animated strip and all, so a folder says what
-/// it is the way an app does rather than by a rule written in here about its name.
-pub fn folder_icon(path: &[String], name: &str) -> Option<std::path::PathBuf> {
-    // A folder can be in either root, and so can its icon: the shipped Test Tools
-    // carries one, and a folder of the user's own beside it carries its own. Asked
-    // in the same order a duplicate app is resolved, so the later root answers first.
-    flipper_host::app::roots().iter().rev().find_map(|root| {
-        let mut dir = root.clone();
-        for step in path {
-            dir.push(step);
-        }
-        let icon = dir.join(name).join("icon.png");
-        icon.is_file().then_some(icon)
-    })
-}
-
-pub fn app_labels(
-    apps: &[flipper_host::AppEntry],
-    rows: &[AppRow],
-    path: &[String],
-) -> Vec<AppLabel> {
+pub fn app_labels(apps: &[flipper_host::AppEntry], rows: &[AppRow]) -> Vec<AppLabel> {
     rows.iter()
         .map(|row| match row {
             AppRow::Folder(name, count) => AppLabel {
                 label: name.clone(),
                 tag: String::new(),
                 status: count.to_string(),
-                icon: folder_icon(path, name),
+                // A folder's icon is a file in it, which whoever draws the row
+                // looks for.
+                icon: None,
                 folder: true,
             },
             // An app that is run through something says so, in the dim tone the
@@ -250,40 +230,13 @@ pub enum Shop {
     /// Nobody has opened the tab yet.
     #[default]
     Closed,
-    /// A thread is fetching the index.
-    Opening(
-        Job<Result<Vec<flipper_host::catalogue::Listing>, flipper_host::catalogue::Unavailable>>,
-    ),
+    /// The index has been asked for.
+    Opening,
     /// What is on offer.
     Open(Vec<flipper_host::catalogue::Listing>),
     /// Asked, and the answer was no. Why is on the notice row that replaced the
     /// list, so it is not held twice.
     Shut,
-}
-
-/// What an install sends back as it runs. One thread takes the whole queue, so a
-/// script and the runtime it needs are one operation that either finishes or does
-/// not, rather than two a person has to sequence.
-pub enum Step {
-    /// Starting on this one, of a queue this long.
-    Begin(String, usize, usize),
-    /// Bytes so far and bytes expected, for the file in hand.
-    Fetching(u64, u64),
-    Failed(String),
-    /// Every file in the queue arrived and passed its checksum.
-    Done,
-}
-
-/// An install under way: what it is fetching and how far it has got.
-pub struct Installing {
-    /// The name on the dialog, which is the file being fetched right now.
-    pub name: String,
-    /// Which of how many, so a two-file install says so.
-    pub at: usize,
-    pub of: usize,
-    pub so_far: u64,
-    pub total: u64,
-    pub job: Job<Step>,
 }
 
 /// The Apps screen: what is in the folder, and where the list is.
@@ -330,7 +283,37 @@ pub struct Manager {
     /// whether they can be chosen at all.
     pub offers: Vec<AppLabel>,
     pub pickable: bool,
-    pub installing: Option<Installing>,
+}
+
+impl Manager {
+    /// The catalogue the Install tab asked for, or None when nobody answered.
+    /// `roots` are the Apps folders, which say what is installed already.
+    pub fn catalogue(
+        &mut self,
+        answer: Option<Result<Vec<Listing>, Unavailable>>,
+        roots: &[std::path::PathBuf],
+    ) {
+        match answer {
+            Some(Ok(offers)) => {
+                eprintln!("apps           catalogue: {} on offer", offers.len());
+                self.offers = offer_labels(&offers, roots);
+                self.pickable = true;
+                self.shop = Shop::Open(offers);
+            }
+            Some(Err(e)) => {
+                eprintln!("apps           catalogue: {e:?}");
+                self.offers = offer_notice(&e.short());
+                self.pickable = false;
+                self.shop = Shop::Shut;
+            }
+            None => {
+                self.offers = offer_notice("the app catalogue did not answer");
+                self.pickable = false;
+                self.shop = Shop::Shut;
+            }
+        }
+        self.dirty = true;
+    }
 }
 
 /// Keep `selected` inside a list of `count` rows and on screen.
@@ -425,7 +408,7 @@ impl AppList {
         let rows = app_rows(&self.apps, &self.path);
         clamp(&mut self.selected, &mut self.scroll, rows.len() as i32);
         AppListView {
-            labels: app_labels(&self.apps, &rows, &self.path),
+            labels: app_labels(&self.apps, &rows),
             selected: self.selected,
             scroll: self.scroll,
             path: self.path.clone(),
@@ -482,13 +465,13 @@ impl Manager {
                 // Opening the tab is what asks the server, and opening it again
                 // asks again: the catalogue is a file on a server and a copy of it
                 // held from an earlier visit can name a download that has since
-                // moved. A thread already running is left alone rather than joined
-                // by a second one.
-                if !matches!(self.shop, Shop::Opening(_)) {
-                    self.shop =
-                        Shop::Opening(Job::once("catalogue", flipper_host::catalogue::fetch_index));
+                // moved. A read already out is left alone rather than joined by
+                // a second one.
+                if !matches!(self.shop, Shop::Opening) {
+                    self.shop = Shop::Opening;
                     self.offers = offer_notice("Looking for apps");
                     self.pickable = false;
+                    out.push(Outcome::Fetch(Fetch::Catalogue));
                 }
                 out.push(Outcome::FlashTab(3));
             }
@@ -673,8 +656,11 @@ mod tests {
     fn the_install_tab_flashes_its_key_and_back_returns_to_view() {
         let mut mgr = Manager::default();
         mgr.open();
-        assert_eq!(mgr.key(press(FlipperKey::Edit), 3), vec![Outcome::FlashTab(3)]);
-        assert!(mgr.install && matches!(mgr.shop, Shop::Opening(_)));
+        assert_eq!(
+            mgr.key(press(FlipperKey::Edit), 3),
+            vec![Outcome::Fetch(Fetch::Catalogue), Outcome::FlashTab(3)]
+        );
+        assert!(mgr.install && matches!(mgr.shop, Shop::Opening));
         let apps = [app("Hello", &[])];
         let view = mgr.view(&apps);
         assert_eq!((view.selected, view.buttons[4]), (-1, ""));
@@ -683,6 +669,22 @@ mod tests {
         assert_eq!(mgr.key(press(FlipperKey::Back), 3), vec![Outcome::FlashTab(0)]);
         assert_eq!(mgr.view(&apps).buttons[3..], ["Install", "View"]);
         assert_eq!(mgr.key(press(FlipperKey::Back), 3), vec![Outcome::Back]);
+    }
+
+    #[test]
+    fn the_catalogue_is_asked_for_once_and_its_answer_fills_the_tab() {
+        let mut mgr = Manager::default();
+        mgr.open();
+        mgr.key(press(FlipperKey::Edit), 3);
+        mgr.key(press(FlipperKey::Back), 3);
+        // Back on the tab while the read is out: no second one.
+        assert_eq!(mgr.key(press(FlipperKey::Edit), 3), vec![Outcome::FlashTab(3)]);
+        let offer = Listing { name: "Doom".into(), ..Listing::default() };
+        mgr.catalogue(Some(Ok(vec![offer])), &[]);
+        assert!(matches!(&mgr.shop, Shop::Open(o) if o.len() == 1) && mgr.pickable);
+        assert_eq!(mgr.offers[0].label, "Doom");
+        mgr.catalogue(None, &[]);
+        assert!(matches!(mgr.shop, Shop::Shut) && !mgr.pickable);
     }
 
     #[test]

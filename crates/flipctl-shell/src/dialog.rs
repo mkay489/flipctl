@@ -776,7 +776,7 @@ impl crate::panel::Shell {
                     tell.send(Step::Done);
                 });
                 eprintln!("apps           installing {first}");
-                self.mgr.installing =
+                self.installing =
                     Some(Installing { name: first.clone(), at: 0, of, so_far: 0, total, job });
                 // The same dialog frame carries the progress, so the
                 // question becomes the answer in place rather than
