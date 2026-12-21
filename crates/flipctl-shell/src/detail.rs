@@ -1224,7 +1224,7 @@ impl Live {
             // rtnetlink announces a route changing, which is the only time the
             // table can differ, and the page then updates at once rather than
             // up to a second later.
-            Detail::Routing => Live::Routing(flipper_ui::route_watch::RouteWatch::spawn()),
+            Detail::Routing => Live::Routing(flipper_ui::route_watch::RouteWatch::open()),
             // diskspace.js fetches once on enter; a slow re-read costs nothing
             // and picks up a card inserted while the screen is open.
             Detail::Disk => Live::Disk(Watch::spawn(

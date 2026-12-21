@@ -232,7 +232,7 @@ impl Shell {
         let outside = Outside {
             window: flipper_ui::slint_render::FlipperSlintPlatform::install(),
             net: flipper_ui::net::NetSource::spawn(),
-            usb_watch: flipper_ui::usb_pd::Watch::spawn(),
+            usb_watch: flipper_ui::usb_pd::Watch::open(),
             charging: flipper_ui::charging::Charging::spawn(),
             usb_settle: Some(std::time::Instant::now()),
             app_roots: flipper_ui::app::roots(),
