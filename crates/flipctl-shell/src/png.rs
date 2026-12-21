@@ -20,7 +20,7 @@ pub fn png(
     };
     use crate::dialog::{apply_text_input, DIALOG_MAX_LINES, DIALOG_TEXT_W};
     use crate::screens::{apply_idle, apply_status, show_idle_anim};
-    use crate::{detail, menu, wifi};
+    use crate::{detail, menu};
 
     let window = FlipperSlintPlatform::install();
     // Root defaults to the idle screen, which is what a headless render shows.
@@ -248,13 +248,16 @@ pub fn png(
             "Error: 802-11-wireless-security.key-mgmt: property is missing.\n"
         };
         let warning = match name {
-            "passphrase-new" => wifi::passphrase_warning("").to_string(),
-            _ => wifi::reason(stderr),
+            "passphrase-new" => flipper_ui::wifi::passphrase_warning("").to_string(),
+            _ => flipper_ui::wifi::reason(stderr),
         };
         apply_text_input(&screen, &input, &warning, true);
         if name == "passphrase-long" {
-            let lines =
-                flipper_ui::font::wrap(&wifi::whole(stderr), DIALOG_TEXT_W, DIALOG_MAX_LINES);
+            let lines = flipper_ui::font::wrap(
+                &flipper_ui::wifi::whole(stderr),
+                DIALOG_TEXT_W,
+                DIALOG_MAX_LINES,
+            );
             let lines: Vec<slint::SharedString> = lines.iter().map(|l| l.as_str().into()).collect();
             screen.set_modal_lines(slint::ModelRc::new(slint::VecModel::from(lines)));
             screen.set_modal_left("Back".into());

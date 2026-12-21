@@ -12,8 +12,6 @@ use crate::hosted::BROWSER_BUNDLE;
 use crate::panel::{Turn, EMPTY_BUTTONS};
 #[cfg(feature = "device")]
 use crate::screens::apply_boot;
-#[cfg(feature = "device")]
-use crate::wifi;
 use flipper_ui::leds::Group;
 use flipper_ui::net_leds::Param;
 #[cfg(feature = "device")]
@@ -975,11 +973,7 @@ impl crate::panel::Shell {
             // are several nmcli processes a minute between them, and
             // nothing else on the device wants either.
             Act::Wifi => {
-                self.wifi_page.live = Some(wifi::Live::open());
-                self.wifi_page.selected = 0;
-                self.wifi_page.modal = wifi::Modal::None;
-                self.wifi_page.toast = None;
-                self.wifi_page.dirty = true;
+                self.wifi_page.open();
                 self.nav.stack.last_mut().unwrap().1 = self.nav.selected;
                 self.nav.stack.last_mut().unwrap().2 = self.nav.scroll;
                 let trail = crumb(&self.nav.stack, "Wi-Fi");
@@ -1111,10 +1105,7 @@ impl crate::panel::Shell {
             apply_menu(&self.screen, self.nav.stack.last().unwrap().0, &self.net_now);
             // The settings modal puts Disconnect at the top only for the live
             // connection, and which one that is may be what just changed.
-            if let wifi::Modal::Details(d) = &mut self.wifi_page.modal {
-                d.active = self.net_now.wifi_connected && self.net_now.ssid == d.name;
-            }
-            self.wifi_page.dirty = true;
+            self.wifi_page.net_changed(&self.net_now);
         }
     }
 

@@ -12,8 +12,6 @@ use crate::screens::apply_boot;
 #[cfg(all(feature = "device", feature = "wayland"))]
 use crate::switcher::grey_image;
 #[cfg(feature = "device")]
-use crate::wifi;
-#[cfg(feature = "device")]
 use flipper_ui::source::Source;
 #[cfg(feature = "device")]
 use flipper_ui::theme::timing;
@@ -582,7 +580,9 @@ impl crate::panel::Shell {
             // AP's last refusal, which typing clears: only the AP can say
             // it is wrong.
             let saveable = match &self.keyboard.purpose {
-                KbFor::Passphrase { .. } => wifi::passphrase_warning(&input.text).is_empty(),
+                KbFor::Passphrase { .. } => {
+                    flipper_ui::wifi::passphrase_warning(&input.text).is_empty()
+                }
                 KbFor::Profile(_) => warning.is_empty(),
                 // Answered in a block of its own, before this one.
                 #[cfg(feature = "wayland")]
@@ -618,20 +618,12 @@ impl crate::panel::Shell {
                 // than the keyboard sitting there under a wash.
                 (Some(text), KbFor::Passphrase { ssid, .. }) => {
                     if let Some(password) = text {
-                        let ssid = ssid.clone();
-                        let joining = ssid.clone();
-                        if self.effects.allow(format!("wifi join {joining}")) {
-                            self.wifi_page.op = Some((
-                                wifi::Op::JoinKeyed(ssid),
-                                wifi::spawn_op(move || {
-                                    flipper_ui::wifi::connect(&joining, &password)
-                                }),
-                            ));
-                        }
+                        let join = self.wifi_page.typed(ssid.clone(), password);
+                        self.run(join);
                     }
+                    self.wifi_page.redraw();
                     self.keyboard.input = None;
                     self.press.cancel();
-                    self.wifi_page.dirty = true;
                     self.router.show(&self.screen, Screen::Wifi);
                 }
                 #[cfg(feature = "wayland")]
@@ -1017,7 +1009,7 @@ pub(crate) fn kb_warning(
             flipper_ui::boot::rename_warning(text, &being, existing)
         }
         KbFor::Passphrase { error, .. } if !error.is_empty() => error.clone(),
-        KbFor::Passphrase { .. } => crate::wifi::passphrase_warning(text).into(),
+        KbFor::Passphrase { .. } => flipper_ui::wifi::passphrase_warning(text).into(),
         #[cfg(feature = "wayland")]
         KbFor::App { .. } => String::new(),
     }

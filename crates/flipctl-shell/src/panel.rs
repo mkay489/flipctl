@@ -170,7 +170,7 @@ pub(crate) struct Shell {
     pub(crate) deps_view: crate::apps::DepsView,
     pub(crate) boot_screen: crate::screens::BootScreen,
     pub(crate) keyboard: crate::dialog::Keyboard,
-    pub(crate) wifi_page: crate::wifi::Page,
+    pub(crate) wifi_page: flipper_ui::wifi_page::Page,
     #[cfg(feature = "wayland")]
     pub(crate) hosting: crate::hosted::Hosting,
     pub(crate) usb: crate::dialog::UsbAsk,
@@ -307,7 +307,7 @@ impl Shell {
         use crate::hosted::Hosting;
         use crate::screens::{BootScreen, Home};
         use crate::switcher::Deck;
-        use crate::{detail, menu, wifi};
+        use crate::{detail, menu};
 
         let radios = outside.net;
         Shell {
@@ -389,15 +389,7 @@ impl Shell {
                 dirty: false,
                 cursor_shown: false,
             },
-            wifi_page: wifi::Page {
-                selected: 0i32,
-                live: None,
-                modal: wifi::Modal::None,
-                dirty: true,
-                op: None,
-                toast: None,
-                spin: 0i32,
-            },
+            wifi_page: flipper_ui::wifi_page::Page::default(),
             #[cfg(feature = "wayland")]
             hosting: Hosting {
                 perflog: std::env::var_os("FLIPCTL_PERFLOG").is_some(),

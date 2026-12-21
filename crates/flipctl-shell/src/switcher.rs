@@ -5,8 +5,6 @@ use crate::menu;
 #[cfg(feature = "device")]
 use crate::panel::{Key, Turn};
 #[cfg(feature = "device")]
-use crate::wifi;
-#[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 #[cfg(feature = "device")]
 use flipper_ui::FlipperKey;
@@ -318,12 +316,7 @@ impl crate::panel::Shell {
         // it is on screen in plain text, and a key that had to be pressed
         // twice to hide it again would be a way to leave it there.
         if self.router.at() == Screen::Wifi && event.key == FlipperKey::Ok {
-            if let wifi::Modal::Details(d) = &mut self.wifi_page.modal {
-                if d.reveal {
-                    d.reveal = false;
-                    self.wifi_page.dirty = true;
-                }
-            }
+            self.wifi_page.ok_released();
         }
         Key::Taken
     }

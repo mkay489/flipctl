@@ -15,7 +15,7 @@ use flipper_ui::{FlipperKey, Frame, InputSource, PANEL_H, PANEL_W};
 use crate::apps::Deps;
 use crate::dialog::KbFor;
 use crate::panel::{Key, PanelOut, Shell, Turn};
-use crate::{detail, menu, wifi};
+use crate::{detail, menu};
 
 /// How a turn ended.
 #[derive(PartialEq, Eq, Debug)]
@@ -687,17 +687,14 @@ impl Shell {
         {
             self.close_boot();
         }
-        if self.wifi_page.live.is_some()
+        if self.wifi_page.is_open()
             && !matches!(self.router.at(), Screen::Wifi | Screen::Switcher)
             // The passphrase keyboard is this page's own: the scan list is still
             // open behind it and the join it is collecting for needs the watcher.
             && !(self.router.at() == Screen::TextInput
                 && matches!(self.keyboard.purpose, KbFor::Passphrase { .. }))
         {
-            self.wifi_page.live = None;
-            self.wifi_page.op = None;
-            self.wifi_page.toast = None;
-            self.wifi_page.modal = wifi::Modal::None;
+            self.wifi_page.close();
         }
 
         // A modem came, went, or its entry says something new.

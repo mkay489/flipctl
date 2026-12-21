@@ -324,6 +324,13 @@ impl ScanSource {
         Self { watch }
     }
 
+    /// A scan that never changes, for a test.
+    #[cfg(test)]
+    pub(crate) fn fixed(scan: Scan) -> Self {
+        let fresh = scan.clone();
+        Self { watch: Watch::spawn("watch-wifi-scan", SCAN_EVERY, scan, move || fresh.clone()) }
+    }
+
     pub fn get(&self) -> Scan {
         self.watch.get()
     }

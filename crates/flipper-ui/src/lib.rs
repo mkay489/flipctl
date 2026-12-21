@@ -15,11 +15,13 @@ pub mod old_flipctl_loader;
 pub mod popup;
 #[cfg(feature = "remote")]
 pub mod remote;
+pub mod screen;
 pub mod switcher;
 #[cfg(feature = "tui")]
 pub mod tui;
 pub mod usb_power;
 pub mod wifi;
+pub mod wifi_page;
 
 /// The compiled .slint components.
 ///

@@ -4,11 +4,11 @@
 use crate::apps::Deps;
 #[cfg(feature = "device")]
 use crate::dialog::KbFor;
+use crate::menu;
 #[cfg(feature = "device")]
 use crate::panel::Key;
 #[cfg(feature = "device")]
 use crate::switcher::stash_front;
-use crate::{menu, wifi};
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 #[cfg(feature = "device")]
@@ -135,138 +135,6 @@ pub(crate) fn apply_idle(
 }
 
 /// Copy a status reading into the screen's properties.
-/// Hand the Wi-Fi page, and whichever modal is over it, to the window.
-///
-/// Every modal is sized around its own content, so this is where the measuring
-/// happens: how many rows fit, how wide the longest name is, how tall the settings
-/// came out. The Slint side is given coordinates.
-/// `row_pressed` inverts the selected row of whichever modal is open.
-pub(crate) fn apply_wifi(
-    screen: &flipper_ui::ui::Root,
-    net: &flipper_ui::net::Net,
-    wifi_page: &wifi::Page,
-    row_pressed: bool,
-) {
-    use flipper_ui::theme::metric as m;
-
-    let (selected, modal, live, spin) =
-        (wifi_page.selected, &wifi_page.modal, wifi_page.live.as_ref(), wifi_page.spin);
-    let toast = wifi_page.toast.as_ref().map_or("", |(t, _)| t.as_str());
-    let busy = wifi_page.op.is_some();
-    let pressed = match modal {
-        _ if !row_pressed => -1,
-        wifi::Modal::Visible(list) | wifi::Modal::Saved(list) => list.selected,
-        wifi::Modal::Details(d) => d.selected,
-        wifi::Modal::None => -1,
-    };
-
-    let page = wifi::page_rows(net);
-    screen.set_wifi_rows(wifi::row_model(&page));
-    screen.set_wifi_selected(selected.clamp(0, (page.len() as i32 - 1).max(0)));
-    screen.set_wifi_modal_spin_frame(spin);
-    screen.set_wifi_modal_toast(toast.into());
-    screen.set_wifi_modal_busy(busy);
-    screen.set_wifi_modal_pressed(pressed);
-    // Only the visible list carries a signal column and only the saved list drills
-    // in, so both are off unless the modal that wants them is the one open.
-    screen.set_wifi_modal_signal(false);
-    screen.set_wifi_modal_chevron(false);
-    screen.set_wifi_modal_loading(false);
-    screen.set_wifi_modal_placeholder(Default::default());
-    screen.set_wifi_modal_placeholder_centred(false);
-
-    let place = |l: &wifi::Layout| {
-        screen.set_wifi_modal_x(l.frame_x as f32);
-        screen.set_wifi_modal_w(l.frame_w as f32);
-        screen.set_wifi_modal_y(l.frame_y as f32);
-        screen.set_wifi_modal_h(l.frame_h as f32);
-        screen.set_wifi_modal_inner_top(l.inner_top as f32);
-        screen.set_wifi_modal_inner_h(l.inner_h as f32);
-    };
-
-    match modal {
-        wifi::Modal::None => screen.set_wifi_overlay(0),
-
-        wifi::Modal::Visible(list) => {
-            let scan = live.map(|l| l.scan.get()).unwrap_or_default();
-            let count = scan.networks.len() as i32;
-            let layout = wifi::visible_layout(scan.ready, count);
-            let needs_scroll = count > layout.visible;
-            // The last row of the viewport, which is the one that gets no rule
-            // under it.
-            let last = list.scroll + layout.visible - 1;
-            screen.set_wifi_net_rows(wifi::net_model(&wifi::visible_rows(
-                &scan.networks,
-                layout.row_w(needs_scroll),
-                last,
-            )));
-            screen.set_wifi_modal_tab(wifi::VISIBLE_TAB.into());
-            screen.set_wifi_modal_signal(true);
-            // Waiting for the sweep, which is not the same as its having come back
-            // with nothing: the spinner says one and the placeholder the other.
-            screen.set_wifi_modal_loading(!scan.ready);
-            if scan.ready && count == 0 {
-                screen.set_wifi_modal_placeholder("No networks".into());
-                screen.set_wifi_modal_placeholder_centred(true);
-            }
-            screen.set_wifi_modal_selected(list.selected.clamp(0, (count - 1).max(0)));
-            screen.set_wifi_modal_offset((list.scroll * m::WIFI_ROW_PITCH) as f32);
-            // This list is the one that can index by rows, since its frame is sized
-            // to a whole number of them.
-            screen.set_wifi_modal_bar_total(count);
-            screen.set_wifi_modal_bar_visible(layout.visible);
-            screen.set_wifi_modal_bar_offset(list.scroll);
-            place(&layout);
-            screen.set_wifi_overlay(1);
-        }
-
-        wifi::Modal::Saved(list) => {
-            let saved = live.and_then(|l| l.saved.get());
-            let names = wifi::saved_names(saved.as_deref().unwrap_or_default());
-            let count = names.len() as i32;
-            let layout = wifi::saved_layout(&names);
-            let content = wifi::saved_content_h(count);
-            let needs_scroll = content > layout.inner_h;
-            screen.set_wifi_net_rows(wifi::net_model(&wifi::saved_rows(
-                &names,
-                layout.row_w(needs_scroll),
-            )));
-            screen.set_wifi_modal_tab(wifi::SAVED_TAB.into());
-            screen.set_wifi_modal_chevron(true);
-            screen.set_wifi_modal_placeholder(match &saved {
-                // Nobody has looked yet, which reads differently from having looked
-                // and found none.
-                None => "Loading..".into(),
-                Some(_) if count == 0 => "No saved networks".into(),
-                Some(_) => Default::default(),
-            });
-            screen.set_wifi_modal_selected(list.selected.clamp(0, (count - 1).max(0)));
-            screen.set_wifi_modal_offset(list.scroll as f32);
-            screen.set_wifi_modal_bar_total(content);
-            screen.set_wifi_modal_bar_visible(layout.inner_h);
-            screen.set_wifi_modal_bar_offset(list.scroll);
-            place(&layout);
-            screen.set_wifi_overlay(1);
-        }
-
-        wifi::Modal::Details(d) => {
-            let mut view = d.view();
-            let layout = wifi::detail_layout(view.content_h);
-            let needs_scroll = view.content_h > layout.inner_h;
-            wifi::fit_password(&mut view.rows, layout.row_w(needs_scroll));
-            screen.set_wifi_detail_rows(wifi::detail_model(&view.rows));
-            screen.set_wifi_modal_tab(d.title.as_str().into());
-            screen.set_wifi_modal_selected(d.selected);
-            screen.set_wifi_modal_offset(d.scroll as f32);
-            screen.set_wifi_modal_bar_total(view.content_h);
-            screen.set_wifi_modal_bar_visible(layout.inner_h);
-            screen.set_wifi_modal_bar_offset(d.scroll);
-            place(&layout);
-            screen.set_wifi_overlay(2);
-        }
-    }
-}
-
 pub(crate) fn apply_status(screen: &flipper_ui::ui::Root, s: flipper_ui::Status) {
     use flipper_ui::Ethernet;
     use slint::ComponentHandle;
@@ -481,10 +349,7 @@ impl crate::panel::Shell {
         self.detail_page.qr = false;
         self.detail_page.eth_open = false;
         self.detail_page.eth_scroll = 0.0;
-        self.wifi_page.live = None;
-        self.wifi_page.op = None;
-        self.wifi_page.toast = None;
-        self.wifi_page.modal = wifi::Modal::None;
+        self.wifi_page.close();
         self.app_list.path.clear();
         self.app_list.selected = 0;
         self.app_list.scroll = 0;
