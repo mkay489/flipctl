@@ -168,9 +168,7 @@ pub fn png(
             let applying = detail::Applying::No;
             // Ethernet draws cards on its own screen rather than rows.
             if let detail::Live::Ethernet(w) = &open {
-                screen.set_eth_links(slint::ModelRc::new(slint::VecModel::from(
-                    detail::eth_links(&w.get()),
-                )));
+                screen.set_eth_links(detail::eth_cards(&detail::eth_links(&w.get())));
                 screen.set_eth_selected(select.unwrap_or(0));
                 screen.set_breadcrumb("> Network > Ethernet".into());
                 screen.set_screen(Screen::Ethernet);
@@ -191,7 +189,9 @@ pub fn png(
             let rows = open.rows(&applying);
             if name.ends_with("-qr") {
                 screen.set_detail_qr(
-                    open.qr_lines().and_then(|l| detail::qr_image(&l)).unwrap_or_default(),
+                    open.qr_lines(detail::COMMIT)
+                        .and_then(|l| detail::qr_image(&l))
+                        .unwrap_or_default(),
                 );
                 screen.set_detail_buttons(menu::labels(&["", "", "", "", ""]));
             } else {
@@ -199,9 +199,9 @@ pub fn png(
                     &open.buttons(&applying, select.unwrap_or(0)),
                 ));
             }
-            screen.set_detail_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+            screen.set_detail_rows(detail::detail_rows(&rows));
             screen.set_detail_selected(open.selected_row());
-            screen.set_detail_asides(open.asides());
+            screen.set_detail_asides(detail::strings(&open.asides()));
             screen.set_detail_offset(select.unwrap_or(0));
             let (at_start, at_end) = open.chevron_ends();
             screen.set_detail_at_start(at_start);

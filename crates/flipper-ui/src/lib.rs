@@ -5,6 +5,7 @@
 
 pub mod anim;
 pub mod boot_menu;
+pub mod detail;
 pub mod dropdown;
 pub mod idle;
 pub mod keyboard;
