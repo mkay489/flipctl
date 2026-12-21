@@ -7,6 +7,7 @@ members = [
     "crates/flipper-log",
     "crates/flipper-sys",
     "crates/flipper-ui",
+    "crates/flipper-remote",
     "crates/flipctl-app",
     "crates/flipctl-shell",
     "bin/flipctl",

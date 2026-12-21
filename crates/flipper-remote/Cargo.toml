@@ -1,0 +1,12 @@
+[package]
+name = "flipper-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The browser view: watch the panel, press its buttons, install apps and update from a PC"
+
+[dependencies]
+flipper-gfx = { path = "../flipper-gfx" }
+flipper-host = { path = "../flipper-host" }
+flipper-sys = { path = "../flipper-sys" }

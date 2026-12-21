@@ -5,8 +5,6 @@
 # a bare `cargo test` compiles none of them and reports success while they are
 # broken. That happened: a change to the ListItem struct left three of them
 # failing to compile and the suite still went green.
-#
-# The browser view's tests are gated the same way, on `remote`.
 set -e
 
 echo "== token and font tests (no renderer) =="
@@ -15,9 +13,6 @@ cargo test --quiet
 echo "== rendering tests (needs the compiled components) =="
 cargo test --quiet -p flipper-gfx --features slint
 cargo test --quiet -p flipper-ui --features screens
-
-echo "== the browser view (needs the remote feature) =="
-cargo test --quiet -p flipper-ui --features remote
 
 echo "== the terminal front end (needs the tui feature) =="
 # --examples for the same reason the other probes are built: tui_probe is the only

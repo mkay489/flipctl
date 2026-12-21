@@ -788,7 +788,7 @@ pub fn panel(options: Options) -> std::io::Result<()> {
             // start after that died here, and the panel went black with the real
             // fault three layers away. The browser view is a convenience; the panel
             // is the product.
-            match flipper_ui::remote::RemoteView::bind_with_peer(&addr, dir, peer.clone()) {
+            match flipper_remote::RemoteView::bind_with_peer(&addr, dir, peer.clone()) {
                 Ok(view) => {
                     eprintln!("remote view    http://{}/", view.addr());
                     if peer.is_some() {

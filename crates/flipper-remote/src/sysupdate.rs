@@ -10,9 +10,9 @@
 use std::sync::{Arc, Mutex};
 
 use super::escape;
-use crate::component::{self, DirChannel, Source, Status};
-use crate::profile_update::{self, Listing, Step};
-use crate::update::{self, Image, Progress};
+use flipper_sys::component::{self, DirChannel, Source, Status};
+use flipper_sys::profile_update::{self, Listing, Step};
+use flipper_sys::update::{self, Image, Progress};
 
 /// The channel the page opens on, as the panel's screen does.
 const DEFAULT_CHANNEL: &str = "nightly";
@@ -64,7 +64,11 @@ impl Updates {
     /// Debug Mode as the page should show it: the value it asked for, until the loop
     /// has taken it.
     fn debug_mode(&self) -> bool {
-        self.debug.lock().ok().and_then(|slot| *slot).unwrap_or_else(crate::settings::debug_mode)
+        self.debug
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or_else(flipper_sys::settings::debug_mode)
     }
 
     pub(super) fn set_debug(&self, on: bool) -> Result<String, String> {
@@ -75,7 +79,7 @@ impl Updates {
     /// Read what an update on `channel` would do. Blocks for as long as the tool
     /// checks the profiles and the servers answer, which is seconds.
     pub(super) fn profiles_json(&self, channel: Option<&str>) -> String {
-        let listing = crate::job::Job::once("web-profiles", || profile_update::list(false));
+        let listing = flipper_sys::job::Job::once("web-profiles", || profile_update::list(false));
         let channels = component::channels(&component::directory());
         let channel = channel
             .filter(|want| channels.iter().any(|c| c.id == *want))
@@ -228,7 +232,7 @@ impl Updates {
     ) -> Result<(), String> {
         self.begin(kind)?;
         let job = self.job.clone();
-        let started = crate::job::detach("web-update", move || {
+        let started = flipper_sys::job::detach("web-update", move || {
             let mut ended = false;
             let mut report = |step| {
                 let mut job = job.lock().unwrap_or_else(|e| e.into_inner());
@@ -313,7 +317,7 @@ fn reading_json(r: &Reading) -> String {
                 .map(|p| {
                     format!(
                         "{{\"name\":\"{}\",\"build\":{},\"state\":\"{}\",\"updatable\":{},\"booted\":{}}}",
-                        escape(&crate::boot::display_name(&p.name)),
+                        escape(&flipper_sys::boot::display_name(&p.name)),
                         p.build,
                         profile_update::state_text(&p.state),
                         profile_update::updatable(&p.state),

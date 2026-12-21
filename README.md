@@ -52,7 +52,7 @@ So, in the terms the rest of the org states this in:
 | `crates/flipper-host/src/bundle.rs` | The `~/Apps` walk, and the AppImages in it: read without being run, remembered by stamp. |
 | `crates/flipper-host/src/script.rs` | A script as an app: the manifest in its head, and the runtime it is run through. |
 | `crates/flipper-host/src/ipc.rs` | The socket a desktop hands a bundle to, behind `flipctl open`. |
-| `crates/flipper-ui/src/remote/` | Browser view: frame stream, input endpoint, comparison page. |
+| `crates/flipper-remote/` | Browser view: frame stream, input endpoint, comparison page, app installs and OS updates from a PC. |
 | `crates/flipper-ui/src/tui/` | The same view models in a character grid, for a serial console. Cursive over crossterm, behind the `tui` feature. |
 | `tools/` | Converters for the prototype's packed fonts and 6-bit greyscale sprites. |
 | `crates/flipper-gfx/` | What the panel is drawn with: grey pixels, the bitmap fonts, the Rust theme generated from `tokens.toml`, the keys, Slint's software renderer glue. flipper-ui re-exports it. |
@@ -140,7 +140,8 @@ since its server binds 8899 and its browser asks for it.
 
 ## Tests
 
-    cargo test -p flipper-ui --features slint,remote
+    cargo test -p flipper-ui --features slint
+    cargo test -p flipper-remote
 
 `FLIPPER_UI_BLESS=1` regenerates the goldens. Most goldens come from our own
 output, so they only prove self-consistency; `tests/reference/soft_button_bar.png`

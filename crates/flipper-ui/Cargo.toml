@@ -13,9 +13,6 @@ default = []
 # DRM/KMS panel sink and raw evdev input, from flipper-gfx. Off by default so
 # host-side tests and the golden-image harness build without touching /dev.
 device = ["flipper-gfx/device", "flipper-sys/device"]
-# Built-in browser remote view. Default off so flipperos-installer and
-# flipper-boot-menu never pay for it.
-remote = []
 # Hosting other programs, from flipper-host. Off by default, and deliberately so:
 # the installer, the boot menu and recovery draw their own UI and never host
 # anything, so they must not pull wlroots in.

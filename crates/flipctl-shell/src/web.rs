@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 /// The browser view and what it takes to bind it again.
 pub(crate) struct Web {
     /// None until the port could be bound: one taken at startup is retried.
-    pub(crate) view: Option<flipper_ui::remote::RemoteView>,
+    pub(crate) view: Option<flipper_remote::RemoteView>,
     pub(crate) remote: Option<String>,
     pub(crate) assets_dir: std::path::PathBuf,
     pub(crate) peer: Option<String>,
@@ -35,7 +35,7 @@ impl crate::panel::Shell {
             let addr = self.web.remote.clone().unwrap_or_default();
             let dir = self.web.assets_dir.clone();
             if let Ok(view) =
-                flipper_ui::remote::RemoteView::bind_with_peer(&addr, dir, self.web.peer.clone())
+                flipper_remote::RemoteView::bind_with_peer(&addr, dir, self.web.peer.clone())
             {
                 eprintln!("remote view    http://{}/ (bound on retry)", view.addr());
                 self.web.view = Some(view);

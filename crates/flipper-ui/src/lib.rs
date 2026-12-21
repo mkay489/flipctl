@@ -17,8 +17,6 @@ pub mod menu;
 pub mod modem;
 pub mod old_flipctl_loader;
 pub mod popup;
-#[cfg(feature = "remote")]
-pub mod remote;
 pub mod screen;
 pub mod switcher;
 #[cfg(feature = "tui")]

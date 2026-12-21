@@ -1,22 +1,18 @@
 //! The browser view's wire protocol, exercised over a real socket.
-//!
-//! Only built with `--features remote`.
-
-#![cfg(feature = "remote")]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-use flipper_ui::pixel::{Gray8, Rect};
-use flipper_ui::platform::{Frame, FrameSink, InputSource};
-use flipper_ui::remote::RemoteView;
-use flipper_ui::{FlipperKey, PANEL_H, PANEL_W};
+use flipper_gfx::pixel::{Gray8, Rect};
+use flipper_gfx::platform::{Frame, FrameSink, InputSource};
+use flipper_gfx::{FlipperKey, PANEL_H, PANEL_W};
+use flipper_remote::RemoteView;
 
 fn view() -> RemoteView {
     RemoteView::bind(
         "127.0.0.1:0",
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/remote"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../flipper-ui/assets/remote"),
     )
     .expect("bind")
 }

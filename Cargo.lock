@@ -1438,6 +1438,7 @@ dependencies = [
 name = "flipctl-shell"
 version = "0.1.0"
 dependencies = [
+ "flipper-remote",
  "flipper-ui",
  "png 0.17.16",
  "qrcodegen",
@@ -1490,6 +1491,15 @@ dependencies = [
 [[package]]
 name = "flipper-log"
 version = "0.1.0"
+
+[[package]]
+name = "flipper-remote"
+version = "0.1.0"
+dependencies = [
+ "flipper-gfx",
+ "flipper-host",
+ "flipper-sys",
+]
 
 [[package]]
 name = "flipper-sys"

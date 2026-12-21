@@ -20,10 +20,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::pixel::Gray8;
-use crate::pixel::Rect;
-use crate::platform::{Frame, FrameSink, InputSource};
-use crate::{FlipperKey, KeyEvent};
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_gfx::pixel::Gray8;
+use flipper_gfx::pixel::Rect;
+use flipper_gfx::platform::{Frame, FrameSink, InputSource};
 
 mod sysupdate;
 
@@ -401,7 +401,8 @@ fn serve(
         // apps.json gave it. Revalidated rather than held: a redeployed app brings a
         // new one under the same key.
         ("GET", "/apps/icon") => {
-            let key = target.split_once("?key=").and_then(|(_, k)| crate::ipc::percent_decode(k));
+            let key =
+                target.split_once("?key=").and_then(|(_, k)| flipper_host::ipc::percent_decode(k));
             match key.as_deref().and_then(app_icon) {
                 Some(png) => write_cached(&mut stream, "image/png", &png, 0),
                 None => write_response(&mut stream, "404 Not Found", "text/plain", b"no icon"),
@@ -416,8 +417,9 @@ fn serve(
         // What an update would do, and the installer builds. Each a few seconds of
         // tools and servers, taken on this connection's thread as apps.json is.
         ("GET", "/update/profiles.json") => {
-            let channel =
-                target.split_once("?channel=").and_then(|(_, c)| crate::ipc::percent_decode(c));
+            let channel = target
+                .split_once("?channel=")
+                .and_then(|(_, c)| flipper_host::ipc::percent_decode(c));
             let body = shared.updates.profiles_json(channel.as_deref());
             write_response(
                 &mut stream,
@@ -564,16 +566,16 @@ fn serve(
 /// wide and a strip of frames at most, so anything larger is not one.
 fn app_icon(key: &str) -> Option<Vec<u8>> {
     const MOST: u64 = 64 * 1024;
-    let apps = crate::bundle::discover_all(&crate::app::roots());
+    let apps = flipper_host::bundle::discover_all(&flipper_host::app::roots());
     let path = apps.iter().find(|a| a.key == key)?.icon_path()?;
     (std::fs::metadata(&path).ok()?.len() <= MOST).then(|| std::fs::read(&path).ok())?
 }
 
 fn apps_json() -> String {
-    use crate::app::human_size;
+    use flipper_host::app::human_size;
 
-    let roots = crate::app::roots();
-    let installed = crate::bundle::discover_all(&roots);
+    let roots = flipper_host::app::roots();
+    let installed = flipper_host::bundle::discover_all(&roots);
     let mut out = String::from("{\"installed\":[");
     for (i, app) in installed.iter().enumerate() {
         if i > 0 {
@@ -601,7 +603,7 @@ fn apps_json() -> String {
         ));
     }
     out.push_str("],\"offered\":[");
-    let offered = crate::catalogue::fetch_index();
+    let offered = flipper_host::catalogue::fetch_index();
     if let Ok(offers) = &offered {
         for (i, offer) in offers.iter().enumerate() {
             if i > 0 {
@@ -633,29 +635,29 @@ fn apps_json() -> String {
 /// device ahead of what starts it. Progress goes nowhere, because the page is
 /// waiting on the answer rather than watching a bar.
 fn install_one(shared: &Arc<Shared>, path: &str) -> Result<String, String> {
-    let offers = crate::catalogue::fetch_index()?;
+    let offers = flipper_host::catalogue::fetch_index()?;
     let offer = offers
         .iter()
         .find(|o| o.path == path)
         .ok_or_else(|| "the catalogue does not offer that".to_string())?;
-    let roots = crate::app::roots();
-    let installed = crate::bundle::discover_all(&roots);
+    let roots = flipper_host::app::roots();
+    let installed = flipper_host::bundle::discover_all(&roots);
 
     let mut queue = Vec::new();
-    match crate::catalogue::needs(offer, &installed, &offers) {
-        crate::catalogue::Needs::Runtime(runtime) => queue.push(runtime.clone()),
-        crate::catalogue::Needs::Unavailable(runtime) => {
+    match flipper_host::catalogue::needs(offer, &installed, &offers) {
+        flipper_host::catalogue::Needs::Runtime(runtime) => queue.push(runtime.clone()),
+        flipper_host::catalogue::Needs::Unavailable(runtime) => {
             return Err(format!("needs the {runtime} runtime, which is not on offer"));
         }
-        crate::catalogue::Needs::Nothing => {}
+        flipper_host::catalogue::Needs::Nothing => {}
     }
     queue.push(offer.clone());
 
-    let root = crate::app::root();
+    let root = flipper_host::app::root();
     for item in &queue {
         let mut failed = None;
-        crate::catalogue::install(item, &root, |p| {
-            if let crate::fetch::Progress::Failed(why) = p {
+        flipper_host::catalogue::install(item, &root, |p| {
+            if let flipper_sys::fetch::Progress::Failed(why) = p {
                 failed = Some(why);
             }
         });
@@ -677,8 +679,8 @@ fn install_one(shared: &Arc<Shared>, path: &str) -> Result<String, String> {
 /// Refused for an app the image shipped, which `uninstall` decides, and for one
 /// that is running, which only the render loop knows.
 fn remove_one(shared: &Arc<Shared>, key: &str) -> Result<String, String> {
-    let roots = crate::app::roots();
-    let apps = crate::bundle::discover_all(&roots);
+    let roots = flipper_host::app::roots();
+    let apps = flipper_host::bundle::discover_all(&roots);
     let app = apps.iter().find(|a| a.key == key).ok_or_else(|| "no such app".to_string())?;
     let running = shared.running.lock().map(|r| r.contains(&app.name)).unwrap_or(false);
     if running {
@@ -695,7 +697,7 @@ fn remove_one(shared: &Arc<Shared>, key: &str) -> Result<String, String> {
 /// told, and the launch itself is left to the loop, which is where the runtime
 /// check, the dependency question and the hosting live.
 fn run_one(shared: &Arc<Shared>, key: &str) -> Result<String, String> {
-    let apps = crate::bundle::discover_all(&crate::app::roots());
+    let apps = flipper_host::bundle::discover_all(&flipper_host::app::roots());
     let app = apps.iter().find(|a| a.key == key).ok_or_else(|| "no such app".to_string())?;
     if shared.running.lock().map(|r| r.contains(&app.name)).unwrap_or(false) {
         return Ok(format!("{} is already running", app.name));

@@ -13,14 +13,14 @@ goes on.
     ./ci/no-raw-colours.sh           refuses a colour or panel dimension outside tokens.toml
 
 **`cargo test` alone is a trap.** The rendering tests are gated on the `screens`
-feature and the browser view's on `remote`, so a bare run compiles neither and
-reports success while they are broken. That has happened. `ci/test.sh` runs every
+feature, so a bare run compiles none of them and reports success while they are
+broken. That has happened. `ci/test.sh` runs every
 pass, the bundle tests (`--features bundle`) and the bundler's own included.
 
     cargo test -p flipper-ui --lib wifi                          unit tests, by name
     cargo test -p flipper-ui --features tui tui::                 the terminal front end
     cargo test -p flipper-ui --features screens --test wifi      one golden test file
-    cargo test -p flipper-ui --features remote --test remote      the browser view
+    cargo test -p flipper-remote                                  the browser view
     FLIPPER_UI_BLESS=1 cargo test -p flipper-ui --features screens    rewrite goldens
 
 A blessed golden is not a passing test until somebody has looked at it. They are

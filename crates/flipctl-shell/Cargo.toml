@@ -11,7 +11,7 @@ default = []
 # The panel, its buttons, the modem and system sleep: only a real device has a
 # ModemManager, and a USB-C port to hand back before sleeping.
 device = ["flipper-ui/device", "flipper-ui/modem", "flipper-ui/logind"]
-remote = ["flipper-ui/remote"]
+remote = ["dep:flipper-remote"]
 slint = ["flipper-ui/screens", "dep:png", "dep:slint", "dep:qrcodegen"]
 # Present through a compositor rather than to the card, and take its keys.
 wayland = ["flipper-ui/wayland", "flipper-ui/bundle"]
@@ -20,6 +20,7 @@ gpu = ["wayland", "flipper-ui/gpu"]
 
 [dependencies]
 flipper-ui.workspace = true
+flipper-remote = { path = "../flipper-remote", optional = true }
 png = { version = "0.17", optional = true }
 qrcodegen = { version = "1.8", optional = true }
 slint = { version = "1.17", default-features = false, features = ["compat-1-2", "renderer-software", "std", "unsafe-single-threaded"], optional = true }
