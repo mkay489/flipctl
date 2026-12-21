@@ -117,6 +117,10 @@ impl Source for RouteWatch {
         self.dirty.fd()
     }
 
+    fn woken(&self) {
+        self.dirty.woken()
+    }
+
     fn take_dirty(&self) -> bool {
         self.dirty.take_dirty()
     }

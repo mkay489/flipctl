@@ -13,10 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::wake::Bell;
 
 pub trait Source {
-    /// Readable while there is news the loop has not taken. `None` for a source
-    /// that has no descriptor, which the loop then only finds out about when it
-    /// next wakes for something else.
+    /// Readable from news arriving until `woken` or `take_dirty`. `None` for a
+    /// source that has no descriptor, which the loop then only finds out about
+    /// when it next wakes for something else.
     fn fd(&self) -> Option<RawFd>;
+
+    /// The loop is awake: the descriptor stops being readable, the news stays for
+    /// `take_dirty`. Without it, news that the loop leaves for later (a screen
+    /// not showing, an app in front) would end every wait until it was taken.
+    fn woken(&self);
 
     /// Whether anything changed since the last call. True once per change.
     fn take_dirty(&self) -> bool;
@@ -57,12 +62,16 @@ impl Source for Flag {
         self.bell.as_ref().map(Bell::fd)
     }
 
-    /// The bell is cleared before the flag is read: a raise in between then leaves
-    /// one more wake than needed, never a change nobody is woken for.
-    fn take_dirty(&self) -> bool {
+    fn woken(&self) {
         if let Some(bell) = &self.bell {
             bell.clear();
         }
+    }
+
+    /// The bell is cleared before the flag is read: a raise in between then leaves
+    /// one more wake than needed, never a change nobody is woken for.
+    fn take_dirty(&self) -> bool {
+        self.woken();
         self.raised.swap(false, Ordering::Relaxed)
     }
 }
@@ -89,5 +98,15 @@ mod tests {
         assert!(flag.take_dirty());
         assert!(!woken(&flag));
         assert!(!flag.take_dirty());
+    }
+
+    #[test]
+    fn news_left_for_later_stops_waking_but_is_kept() {
+        let flag = Flag::new();
+        flag.raise();
+        assert!(woken(&flag));
+        flag.woken();
+        assert!(!woken(&flag));
+        assert!(flag.take_dirty());
     }
 }
