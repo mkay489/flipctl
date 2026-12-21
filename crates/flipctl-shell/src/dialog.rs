@@ -670,12 +670,13 @@ impl crate::panel::Shell {
                 }
             }
         } else if d.act == DialogAct::ForceUpdate {
-            if let Some(detail::Live::Profile(p)) =
-                self.detail_page.live.as_ref().filter(|_| slot == Some(4))
+            if matches!(self.detail_page.live, Some(detail::Live::Profile(_)))
+                && slot == Some(4)
+                && self.effects.allow("forced profile update")
             {
-                if self.effects.allow("forced profile update") && p.start_update() {
+                if let Some(run) = self.detail_page.start_profile_update() {
                     eprintln!("action         forced profile update starting");
-                    self.detail_page.dirty = true;
+                    self.detail_feeds.run(run);
                 }
             }
         } else if d.act == DialogAct::SimSwitch {
@@ -691,7 +692,7 @@ impl crate::panel::Shell {
                     } else {
                         Ok(())
                     };
-                    m.forget_card();
+                    self.detail_feeds.reread();
                     match switched {
                         Ok(()) => {
                             eprintln!("modem          sim {}", card.other().name());
@@ -710,12 +711,13 @@ impl crate::panel::Shell {
                 }
             }
         } else if d.act == DialogAct::Rollback {
-            if let Some(detail::Live::Profile(p)) =
-                self.detail_page.live.as_ref().filter(|_| slot == Some(4))
+            if matches!(self.detail_page.live, Some(detail::Live::Profile(_)))
+                && slot == Some(4)
+                && self.effects.allow("profile rollback")
             {
-                if self.effects.allow("profile rollback") && p.start_rollback() {
+                if let Some(run) = self.detail_page.start_rollback() {
                     eprintln!("action         profile rollback starting");
-                    self.detail_page.dirty = true;
+                    self.detail_feeds.run(run);
                 }
             }
         } else if slot == Some(4) && d.act == DialogAct::ClearAirplane {

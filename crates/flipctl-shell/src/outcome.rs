@@ -74,6 +74,11 @@ impl Shell {
                     flipper_host::catalogue::fetch_index,
                 ))
             }
+            // The rest are the detail page's.
+            Outcome::Fetch(fetch) => {
+                self.detail_feeds.follow(&self.detail_page);
+                self.detail_feeds.fetch(fetch);
+            }
         }
     }
 
@@ -112,8 +117,17 @@ impl Shell {
                 }
             }
             Effect::DebugMode(_) | Effect::ModemRadio { .. } => {}
-            Effect::ProfileUpdate => self.detail_page.start_profile_update(),
-            Effect::ComponentUpdate => self.detail_page.start_component_update(),
+            Effect::ProfileUpdate => {
+                if let Some(run) = self.detail_page.start_profile_update() {
+                    eprintln!("action         profile update starting");
+                    self.detail_feeds.run(run);
+                }
+            }
+            Effect::ComponentUpdate => {
+                if let Some(image) = self.detail_page.start_component_update() {
+                    self.detail_feeds.apply(image);
+                }
+            }
             Effect::Led { group, value } => flipper_sys::leds::set(group, value),
             Effect::AnimStep { param, up } => {
                 flipper_sys::net_leds::step(param, up);

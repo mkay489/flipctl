@@ -140,9 +140,10 @@ pub fn png(
             _ => None,
         };
         if let Some(want) = want {
-            let mut open = detail::Live::open(want);
+            let mut page = detail::Page::default();
+            let first = page.open(detail::Live::open(want));
             // The 5G Modem app's pages by name, and its main page's cursor by --select.
-            if let detail::Live::Modem(m) = &mut open {
+            if let Some(detail::Live::Modem(m)) = page.live.as_mut() {
                 use flipper_vmodel::modem::Page;
                 m.page = match name {
                     "modem-device" => Page::Device,
@@ -156,35 +157,43 @@ pub fn png(
                     m.selected = select.unwrap_or(0).max(0) as usize;
                 }
             }
+            let mut feeds = detail::Feeds::default();
+            feeds.follow(&page);
+            for out in first {
+                if let flipper_vmodel::screen::Outcome::Fetch(fetch) = out {
+                    feeds.fetch(fetch);
+                }
+            }
             // The pollers are threads; give the first fetch a moment to land. The
             // modem's: its focus asks ModemManager for the SIM, the bearer and the
             // cells, and the speed needs two readings a second apart.
             std::thread::sleep(Duration::from_millis(1200));
-            if let detail::Live::Modem(m) = &open {
-                m.take_dirty();
+            feeds.pump(&mut page);
+            if page.modem().is_some() {
                 std::thread::sleep(Duration::from_millis(1100));
-                m.take_dirty();
+                feeds.pump(&mut page);
             }
             let applying = detail::Applying::No;
-            // Ethernet draws cards on its own screen rather than rows.
-            if let detail::Live::Ethernet(w) = &open {
-                screen.set_eth_links(detail::eth_cards(&detail::eth_links(&w.get())));
-                screen.set_eth_selected(select.unwrap_or(0));
-                screen.set_breadcrumb("> Network > Ethernet".into());
-                screen.set_screen(Screen::Ethernet);
-            }
             // The two update screens read the build server in a thread. A frame of
             // one saying so is not the frame worth looking at, so this waits for the
             // answer, bounded: a server that is down still gets its frame.
-            let loading = |open: &detail::Live| match open {
-                detail::Live::Update(u) => u.loading(),
-                detail::Live::Profile(p) => p.loading() || p.checking_parts(),
+            let loading = |page: &detail::Page| match &page.live {
+                Some(detail::Live::Update(u)) => u.loading(),
+                Some(detail::Live::Profile(p)) => p.loading() || p.checking_parts(),
                 _ => false,
             };
             let until = std::time::Instant::now() + Duration::from_secs(30);
-            while loading(&open) && std::time::Instant::now() < until {
+            while loading(&page) && std::time::Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(50));
-                open.take_dirty();
+                feeds.pump(&mut page);
+            }
+            let open = page.live.as_ref().expect("opened above");
+            // Ethernet draws cards on its own screen rather than rows.
+            if let detail::Live::Ethernet(ifaces) = open {
+                screen.set_eth_links(detail::eth_cards(&detail::eth_links(ifaces)));
+                screen.set_eth_selected(select.unwrap_or(0));
+                screen.set_breadcrumb("> Network > Ethernet".into());
+                screen.set_screen(Screen::Ethernet);
             }
             let rows = open.rows(&applying);
             if name.ends_with("-qr") {

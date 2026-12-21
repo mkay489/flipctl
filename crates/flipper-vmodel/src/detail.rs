@@ -1,24 +1,24 @@
-//! The detail screens' view models: their pollers, their state and their row
-//! builders.
+//! The detail screens' view models: what was read for them, their state and
+//! their row builders.
 //!
-//! Each screen owns a `Watch` at the cadence its prototype scene uses, so opening
-//! a screen starts polling and leaving it stops. The row builders mirror what the
-//! scenes draw, in the same order, restyled onto label/value rows.
+//! The shell reads for the open screen, at the cadence its prototype scene uses,
+//! and hands each reading to `Page::feed`; a screen asks for its slower reads
+//! with `Outcome::Fetch`. The row builders mirror what the scenes draw, in the
+//! same order, restyled onto label/value rows.
 
 use std::time::Duration;
 
 use crate::menu::Detail;
-use crate::screen::{Ask, Effect, Outcome};
+use crate::screen::{Ask, Effect, Fetch, Outcome};
 use flipper_gfx::key::{FlipperKey, KeyEvent};
 use flipper_gfx::theme::{count, metric};
 use flipper_sys::boot;
 use flipper_sys::component;
-use flipper_sys::job::{Job, Poll};
+use flipper_sys::modem_manager::Modem;
 use flipper_sys::profile_update::{self, Listing, Offer, Profile, Step};
-use flipper_sys::source::Source;
+use flipper_sys::simsel::Card;
 use flipper_sys::sysinfo::{self, Battery, Disk, Route, System};
 use flipper_sys::update::{self, Image};
-use flipper_sys::watch::Watch;
 use std::time::Instant;
 
 /// One row of a detail screen. Kinds are documented on detail.slint's
@@ -243,47 +243,68 @@ pub struct Disks {
     pub sd: Disk,
 }
 
-/// Read both, each found by what it is and then by its largest partition. Not by
-/// what is mounted at `/`, nor by a fixed `/dev/mmcblk0`: a board booted from its
-/// card, or one whose card is `mmcblk1`, showed the card's numbers as the UFS and
-/// an empty eMMC as the card.
-fn read_disks() -> Disks {
-    let usage = |disk: Option<String>| {
-        disk.and_then(|d| sysinfo::largest_partition(&d))
-            .map(|part| sysinfo::disk(&part))
-            .unwrap_or_default()
-    };
-    let sd = usage(sysinfo::sd_disk());
-    match sysinfo::internal_disk() {
-        Some((disk, kind)) => Disks { internal: usage(Some(disk)), internal_kind: kind, sd },
-        // Nothing sysfs names, which is some other board: what it runs from is the
-        // best guess at its own storage.
-        None => Disks { internal: sysinfo::disk_at("/"), internal_kind: "Disk", sd },
-    }
-}
-
-/// Whichever screen is open, with its poller.
+/// Whichever screen is open, with what was last read for it.
 ///
 /// One variant per screen rather than one struct with five options: only one
-/// screen is ever open, and dropping this stops exactly one thread.
+/// screen is ever open.
 pub enum Live {
-    System(Watch<System>),
-    Ethernet(Watch<Vec<flipper_sys::sysinfo::Iface>>),
-    /// Not a `Watch`: the kernel says when a route changes, so there is
-    /// nothing to poll. See `route_watch`.
-    Routing(flipper_sys::route_watch::RouteWatch),
-    Disk(Watch<Disks>),
-    Battery(Watch<Battery>),
-    /// Not a poller: ModemManager says when something changes. See `modem_manager`.
-    Modem(ModemScreen),
-    /// Not a poller either: the channel is a choice, not a measurement, and
-    /// asking what it offers is a read rather than a watch.
+    System(Box<System>),
+    Ethernet(Vec<sysinfo::Iface>),
+    Routing(Vec<Route>),
+    Disk(Disks),
+    Battery(Battery),
+    Modem(Box<ModemScreen>),
+    /// What the update directory offers: a choice, read once rather than watched.
     Update(UpdateScreen),
     /// Like Update: what update-profile offers is read once, and a run reports
-    /// on a channel of its own.
+    /// as it goes.
     Profile(Box<ProfileScreen>),
-    /// Not a poller: the installer's record is written once, at install.
+    /// The installer's record, written once, at install.
     Revisions(sysinfo::Install),
+}
+
+/// What the shell read for the open screen, handed to `Page::feed`.
+pub enum Reading {
+    System(Box<System>),
+    Ethernet(Vec<sysinfo::Iface>),
+    Routing(Vec<Route>),
+    Disk(Disks),
+    Battery(Battery),
+    Revisions(sysinfo::Install),
+    /// ModemManager's modems by port, in port order, and whether the M.2 slot's
+    /// radio is blocked.
+    Modems(Vec<(String, Modem)>, bool),
+    /// The board's SIM selector, for the modem behind it.
+    Card(Option<Card>),
+    /// The modem's data interface's byte counters, received and sent, and when.
+    Counters(Instant, u64, u64),
+    UpdateList(Answer<Vec<Image>>),
+    UpdateBuilds(Answer<Vec<Image>>),
+    ProfileList(Answer<Listing>),
+    /// The update directory's channels; empty when it did not answer.
+    ProfileChannels(Vec<component::DirChannel>),
+    Part(component::Status),
+    /// A report of the run the Update Flipper OS screen started.
+    Step(Step),
+    /// A report of the image update Reinstall started.
+    Progress(update::Progress),
+}
+
+/// A read that can fail, with why.
+pub type Answer<T> = Result<T, String>;
+
+/// An update-profile run for the shell to start. Its reports come back as
+/// `Reading::Step`.
+pub enum Run {
+    /// Every profile that goes to `offer`, or only `only`, then the parts.
+    Update {
+        offer: Option<Offer>,
+        force: bool,
+        only: Option<Profile>,
+        parts: Vec<(component::Part, component::Build)>,
+    },
+    /// The booted profile back to its kept build.
+    Rollback,
 }
 
 /// How far an update the user started has got.
@@ -328,55 +349,22 @@ impl Taps {
     }
 }
 
-/// A list read on a thread: the answer once it is in, and the thread until then.
-struct Pending<T> {
-    got: std::cell::RefCell<Option<Result<T, String>>>,
-    job: std::cell::RefCell<Option<Job<Result<T, String>>>>,
-}
-
-impl<T: Send + 'static> Pending<T> {
-    fn spawn(name: &str, read: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
-        Self {
-            got: std::cell::RefCell::new(None),
-            job: std::cell::RefCell::new(Some(Job::once(name, read))),
-        }
-    }
-
-    /// Take the answer if the thread has one; whether it did.
-    fn collect(&self) -> bool {
-        let mut job = self.job.borrow_mut();
-        let Some(j) = job.as_ref() else { return false };
-        let got = match j.poll() {
-            Poll::Ready(found) => found,
-            Poll::Pending => return false,
-            Poll::Lost => Err("the server did not answer".into()),
-        };
-        *self.got.borrow_mut() = Some(got);
-        *job = None;
-        true
-    }
-
-    fn waiting(&self) -> bool {
-        self.job.borrow().is_some()
-    }
-}
-
 /// The Reinstall screen: the installers the update directory offers, which channel
 /// is showing and which of its versions is chosen. Unlocked by PTT, the build
 /// server's dev builds too, on a channel of their own.
 ///
-/// Read on a thread, once: the directory is one request, the build server one a
-/// build, and asking as the keys moved is what once froze this screen.
+/// Read once: the directory is one request, the build server one a build, and
+/// asking as the keys moved is what once froze this screen.
 pub struct UpdateScreen {
     /// The channel id showing.
     pub channel: String,
     /// Which of `on_channel()` is chosen, an index into that filtered list.
     pub at: usize,
-    cdn: Pending<Vec<Image>>,
-    /// The build server's, once unlocked.
-    builds: Option<Pending<Vec<Image>>>,
+    /// The directory's, `None` until read.
+    cdn: Option<Answer<Vec<Image>>>,
+    /// The build server's, once unlocked: `Some(None)` until read.
+    builds: Option<Option<Answer<Vec<Image>>>>,
     taps: Taps,
-    dirty: std::cell::Cell<bool>,
 }
 
 impl UpdateScreen {
@@ -384,31 +372,21 @@ impl UpdateScreen {
         Self {
             channel: DEFAULT_CHANNEL.into(),
             at: 0,
-            cdn: Pending::spawn("update-list", update::catalogue),
+            cdn: None,
             builds: None,
             taps: Taps::default(),
-            dirty: std::cell::Cell::new(true),
-        }
-    }
-
-    /// Take whatever the threads have finished. Called from the loop, which is
-    /// also what asks whether the screen is dirty.
-    fn collect(&self) {
-        let builds = self.builds.as_ref().is_some_and(|b| b.collect());
-        if self.cdn.collect() || builds {
-            self.dirty.set(true);
         }
     }
 
     /// Still waiting on a read.
     pub fn loading(&self) -> bool {
-        self.cdn.waiting() || self.builds.as_ref().is_some_and(|b| b.waiting())
+        self.cdn.is_none() || self.builds.as_ref().is_some_and(Option::is_none)
     }
 
     /// The channels there are to step through: the directory's, then the build
     /// server's once unlocked.
     fn channels(&self) -> Vec<String> {
-        let mut all = match self.cdn.got.borrow().as_ref() {
+        let mut all = match &self.cdn {
             Some(Ok(images)) => update::channels(images),
             _ => Vec::new(),
         };
@@ -421,10 +399,10 @@ impl UpdateScreen {
     /// The images on the channel showing, newest first.
     pub fn on_channel(&self) -> Result<Vec<Image>, String> {
         let source = match &self.builds {
-            Some(b) if self.channel == update::BUILDS => &b.got,
-            _ => &self.cdn.got,
+            Some(b) if self.channel == update::BUILDS => b,
+            _ => &self.cdn,
         };
-        match source.borrow().as_ref() {
+        match source {
             None => Ok(Vec::new()),
             Some(Err(e)) => Err(e.clone()),
             Some(Ok(all)) => {
@@ -452,7 +430,6 @@ impl UpdateScreen {
         let next = step_index(self.at, total, forward);
         let moved = next != self.at;
         self.at = next;
-        self.dirty.set(true);
         moved
     }
 
@@ -464,19 +441,17 @@ impl UpdateScreen {
             self.channel = next.clone();
         }
         self.at = 0;
-        self.dirty.set(true);
     }
 
-    /// One PTT tap. The fifth within FORCE_WINDOW reads the build server's dev
-    /// builds and shows them; returns whether this tap did.
+    /// One PTT tap. The fifth within FORCE_WINDOW shows the build server's dev
+    /// builds, which the shell is then asked for; returns whether this tap did.
     pub fn ptt(&mut self, now: std::time::Instant) -> bool {
         if self.builds.is_some() || !self.taps.tap(now) {
             return false;
         }
-        self.builds = Some(Pending::spawn("update-builds", || update::builds(update::DEPTH)));
+        self.builds = Some(None);
         self.channel = update::BUILDS.into();
         self.at = 0;
-        self.dirty.set(true);
         true
     }
 
@@ -494,17 +469,6 @@ impl UpdateScreen {
     pub fn at_end(&self) -> bool {
         self.at == 0
     }
-
-    /// Fetch the chosen image and boot it, on a thread: a download is seconds and
-    /// the panel has to keep drawing what it is doing.
-    pub fn start(&self) -> Option<Job<update::Progress>> {
-        let image = self.chosen()?;
-        Some(Job::stream("update-fetch", move |tell| {
-            update::install(&image, |p| {
-                tell.send(p);
-            })
-        }))
-    }
 }
 
 /// The Update Flipper OS screen: what `update-profile --list --every` said about the
@@ -512,30 +476,27 @@ impl UpdateScreen {
 pub struct ProfileScreen {
     /// The update directory's id of the channel showing.
     pub channel: String,
-    /// The directory's channels, read once on a thread; empty when it did not answer.
-    channels: std::cell::RefCell<Vec<component::DirChannel>>,
-    channels_job: std::cell::RefCell<Option<Job<Vec<component::DirChannel>>>>,
+    /// The directory's channels; empty when it did not answer.
+    channels: Vec<component::DirChannel>,
     /// Which of `offers()` is chosen, an index into that filtered list.
     pub at: usize,
-    listing: std::cell::RefCell<Option<Result<Listing, String>>>,
-    loading: std::cell::RefCell<Option<Job<Result<Listing, String>>>>,
+    listing: Option<Answer<Listing>>,
+    /// Reads asked for and not yet answered: the listing, the channels.
+    reading_list: bool,
+    reading_channels: bool,
     /// The newest report of the run started here, if one was.
-    step: std::cell::RefCell<Option<Step>>,
+    step: Option<Step>,
     /// What a rollback started here does, said the way the screen says it once it
     /// has: the tool's own line names subvolumes and says to reboot.
-    goal: std::cell::RefCell<String>,
-    running: std::cell::RefCell<Option<Job<Step>>>,
+    goal: String,
     /// Modified profiles, unlocked for a forced update by five PTT taps.
-    force: std::cell::Cell<bool>,
+    force: bool,
     /// Unlocked, the one profile the update is narrowed to; `None` is every one.
     only: Option<String>,
     /// PTT taps toward the unlock.
     taps: Taps,
-    /// Boot Menu, Recovery and MCU Firmware against the channel, each read on a
-    /// thread of its own.
-    parts: std::cell::RefCell<Vec<component::Status>>,
-    parts_job: std::cell::RefCell<Option<Job<component::Status>>>,
-    dirty: std::cell::Cell<bool>,
+    /// Boot Menu, Recovery and MCU Firmware against the channel.
+    parts: Vec<component::Status>,
 }
 
 /// The channel the screen opens on.
@@ -546,127 +507,69 @@ const FORCE_TAPS: u8 = 5;
 const FORCE_WINDOW: Duration = Duration::from_secs(3);
 
 impl ProfileScreen {
-    /// Read the listing on a thread: the newer builds, or with `all` every one.
-    fn spawn_list(all: bool) -> Job<Result<Listing, String>> {
-        Job::once("profile-list", move || profile_update::list(all))
+    fn open() -> Self {
+        Self {
+            channel: DEFAULT_CHANNEL.into(),
+            channels: Vec::new(),
+            at: 0,
+            listing: None,
+            reading_list: true,
+            reading_channels: true,
+            step: None,
+            goal: String::new(),
+            force: false,
+            only: None,
+            taps: Taps::default(),
+            parts: Vec::new(),
+        }
+    }
+
+    /// The reads the screen opens with.
+    fn first_reads(&mut self) -> Vec<Fetch> {
+        vec![Fetch::ProfileChannels, Fetch::ProfileList { all: false }, self.check_parts()]
     }
 
     /// The parts from the update directory's channel, or unlocked by PTT, from the
     /// newest dev build of each on the build server.
-    fn check_parts(&self) {
+    fn check_parts(&mut self) -> Fetch {
         let source = if self.forced() {
             component::Source::Builders("dev".into())
         } else {
             component::Source::Directory(self.channel.clone())
         };
-        *self.parts.borrow_mut() =
-            component::Part::ALL.iter().map(|p| component::Status::checking(*p)).collect();
-        *self.parts_job.borrow_mut() = Some(component::spawn_checks(source));
+        self.parts = component::Part::ALL.iter().map(|p| component::Status::checking(*p)).collect();
+        Fetch::Parts(source)
     }
 
-    /// Read the update directory's channels on a thread.
-    fn spawn_channels() -> Job<Vec<component::DirChannel>> {
-        Job::once("profile-channels", || component::channels(&component::directory()))
-    }
-
-    fn open() -> Self {
-        let screen = Self {
-            channel: DEFAULT_CHANNEL.into(),
-            channels: std::cell::RefCell::new(Vec::new()),
-            channels_job: std::cell::RefCell::new(Some(Self::spawn_channels())),
-            at: 0,
-            listing: std::cell::RefCell::new(None),
-            loading: std::cell::RefCell::new(Some(Self::spawn_list(false))),
-            step: std::cell::RefCell::new(None),
-            goal: std::cell::RefCell::new(String::new()),
-            running: std::cell::RefCell::new(None),
-            force: std::cell::Cell::new(false),
-            only: None,
-            taps: Taps::default(),
-            parts: std::cell::RefCell::new(Vec::new()),
-            parts_job: std::cell::RefCell::new(None),
-            dirty: std::cell::Cell::new(true),
-        };
-        screen.check_parts();
-        screen
-    }
-
-    /// Take the listing once it is read, and every report the run has made since
-    /// the last frame, keeping the newest.
-    fn collect(&self) {
-        let mut channels_job = self.channels_job.borrow_mut();
-        if let Some(job) = channels_job.as_ref() {
-            match job.poll() {
-                Poll::Ready(found) => {
-                    *self.channels.borrow_mut() = found;
-                    *channels_job = None;
-                    self.dirty.set(true);
-                }
-                Poll::Pending => {}
-                Poll::Lost => {
-                    *channels_job = None;
-                    self.dirty.set(true);
-                }
+    /// Take a read or a report; whether it was one of this screen's.
+    fn feed(&mut self, reading: Reading) -> bool {
+        match reading {
+            Reading::ProfileChannels(found) => {
+                self.channels = found;
+                self.reading_channels = false;
             }
-        }
-        drop(channels_job);
-        if let Some(job) = self.parts_job.borrow().as_ref() {
-            for status in job.drain() {
-                let mut parts = self.parts.borrow_mut();
-                if let Some(slot) = parts.iter_mut().find(|s| s.part == status.part) {
+            Reading::ProfileList(found) => {
+                self.listing = Some(found);
+                self.reading_list = false;
+            }
+            Reading::Part(status) => {
+                if let Some(slot) = self.parts.iter_mut().find(|s| s.part == status.part) {
                     *slot = status;
                 }
-                self.dirty.set(true);
             }
+            Reading::Step(step) => self.step = Some(step),
+            _ => return false,
         }
-        let mut loading = self.loading.borrow_mut();
-        if let Some(job) = loading.as_ref() {
-            match job.poll() {
-                Poll::Ready(found) => {
-                    *self.listing.borrow_mut() = Some(found);
-                    *loading = None;
-                    self.dirty.set(true);
-                }
-                Poll::Pending => {}
-                Poll::Lost => {
-                    *self.listing.borrow_mut() = Some(Err("update-profile did not answer".into()));
-                    *loading = None;
-                    self.dirty.set(true);
-                }
-            }
-        }
-        let mut running = self.running.borrow_mut();
-        let Some(job) = running.as_ref() else { return };
-        loop {
-            match job.poll() {
-                Poll::Ready(step) => {
-                    let end = !matches!(step, Step::Working(..));
-                    *self.step.borrow_mut() = Some(step);
-                    self.dirty.set(true);
-                    if end {
-                        *running = None;
-                        return;
-                    }
-                }
-                Poll::Pending => return,
-                Poll::Lost => {
-                    *self.step.borrow_mut() =
-                        Some(Step::Failed("update-profile stopped without a word".into()));
-                    *running = None;
-                    self.dirty.set(true);
-                    return;
-                }
-            }
-        }
+        true
     }
 
     pub fn loading(&self) -> bool {
-        self.loading.borrow().is_some() || self.channels_job.borrow().is_some()
+        self.reading_list || self.reading_channels
     }
 
     /// The channel showing, as the directory lists it, once it is read.
-    fn dir_channel(&self) -> Option<component::DirChannel> {
-        self.channels.borrow().iter().find(|c| c.id == self.channel).cloned()
+    fn dir_channel(&self) -> Option<&component::DirChannel> {
+        self.channels.iter().find(|c| c.id == self.channel)
     }
 
     /// What the Channel row says.
@@ -676,12 +579,12 @@ impl ProfileScreen {
 
     /// A run is under way, which the screen may not be left during.
     pub fn busy(&self) -> bool {
-        self.running.borrow().is_some()
+        matches!(self.step, Some(Step::Working(..)))
     }
 
     /// The run started here has finished, whichever way.
     pub fn finished(&self) -> Option<Step> {
-        self.step.borrow().clone().filter(|s| !matches!(s, Step::Working(..)))
+        self.step.clone().filter(|s| !matches!(s, Step::Working(..)))
     }
 
     /// The tool will update some profile as it is.
@@ -700,22 +603,22 @@ impl ProfileScreen {
         })
     }
 
-    fn listing(&self) -> Option<Listing> {
-        self.listing.borrow().as_ref().and_then(|l| l.as_ref().ok()).cloned()
+    fn listing(&self) -> Option<&Listing> {
+        self.listing.as_ref().and_then(|l| l.as_ref().ok())
     }
 
     /// The builds a version of the channel showing has its profiles from, newest
     /// first; when forced, every one the profile it is narrowed to has a stock in.
     fn offers(&self) -> Vec<Offer> {
         self.listing().map_or_else(Vec::new, |l| {
-            l.offers(self.dir_channel().as_ref(), self.forced(), self.only_profile().as_ref())
+            l.offers(self.dir_channel(), self.forced(), self.only_profile().as_ref())
         })
     }
 
     /// The one profile the update is narrowed to, if it is.
     fn only_profile(&self) -> Option<Profile> {
         let name = self.only.as_ref()?;
-        self.listing()?.profiles.into_iter().find(|p| &p.name == name)
+        self.listing()?.profiles.iter().find(|p| &p.name == name).cloned()
     }
 
     /// The profiles the chosen build would update.
@@ -726,37 +629,35 @@ impl ProfileScreen {
     /// Unlocked, the next of: every profile, then each one alone.
     pub fn step_only(&mut self) {
         let Some(listing) = self.listing() else { return };
-        let names: Vec<String> = listing.profiles.into_iter().map(|p| p.name).collect();
+        let names: Vec<&String> = listing.profiles.iter().map(|p| &p.name).collect();
         let next = self
             .only
             .as_ref()
-            .map_or(0, |n| names.iter().position(|x| x == n).map_or(names.len(), |i| i + 1));
-        self.only = names.get(next).cloned();
+            .map_or(0, |n| names.iter().position(|x| *x == n).map_or(names.len(), |i| i + 1));
+        self.only = names.get(next).map(|n| n.to_string());
         self.at = 0;
-        self.dirty.set(true);
     }
 
     /// The build the screen is offering, when some profile would move to it.
     fn chosen(&self) -> Option<Offer> {
         let listing = self.listing()?;
         let offer = self.offers().get(self.at).cloned()?;
-        (self.going(&listing, &offer) > 0).then_some(offer)
+        (self.going(listing, &offer) > 0).then_some(offer)
     }
 
     /// Some part is still being read.
     pub fn checking_parts(&self) -> bool {
-        self.parts.borrow().iter().any(|s| s.state == component::State::Checking)
+        self.parts.iter().any(|s| s.state == component::State::Checking)
     }
 
     /// The parts this machine has, as the screen lists them.
-    fn parts(&self) -> Vec<component::Status> {
-        let parts = self.parts.borrow();
-        parts.iter().filter(|s| s.state != component::State::Absent).cloned().collect()
+    fn parts(&self) -> impl Iterator<Item = &component::Status> {
+        self.parts.iter().filter(|s| s.state != component::State::Absent)
     }
 
     /// The parts Update writes after the profiles.
     fn pending_parts(&self) -> Vec<(component::Part, component::Build)> {
-        component::pending(&self.parts.borrow())
+        component::pending(&self.parts)
     }
 
     /// Update has something to do.
@@ -772,24 +673,22 @@ impl ProfileScreen {
     /// Unlocked by PTT: any build may be chosen, and Update forces it, whatever
     /// the profile's state.
     pub fn forced(&self) -> bool {
-        self.force.get()
+        self.force
     }
 
     /// One PTT tap. The fifth within FORCE_WINDOW unlocks a forced update, and
-    /// reads the listing again with every build in it; returns whether this tap
-    /// did.
-    pub fn ptt(&self, now: std::time::Instant) -> bool {
-        if self.loading() || self.force.get() || self.busy() || self.finished().is_some() {
-            return false;
+    /// asks for the listing again with every build in it, and for the parts from
+    /// the build server: the reads to make, empty when this tap did not unlock.
+    pub fn ptt(&mut self, now: std::time::Instant) -> Vec<Fetch> {
+        if self.loading() || self.force || self.busy() || self.finished().is_some() {
+            return Vec::new();
         }
         if !self.taps.tap(now) {
-            return false;
+            return Vec::new();
         }
-        *self.loading.borrow_mut() = Some(Self::spawn_list(true));
-        self.force.set(true);
-        self.check_parts();
-        self.dirty.set(true);
-        true
+        self.reading_list = true;
+        self.force = true;
+        vec![Fetch::ProfileList { all: true }, self.check_parts()]
     }
 
     /// Any other key starts the count again.
@@ -806,24 +705,17 @@ impl ProfileScreen {
         let next = step_index(self.at, self.offers().len(), forward);
         let moved = next != self.at;
         self.at = next;
-        self.dirty.set(true);
         moved
     }
 
-    /// The directory's next channel, round to the first.
-    pub fn step_channel(&mut self) {
-        let next = {
-            let channels = self.channels.borrow();
-            let at = channels.iter().position(|c| c.id == self.channel);
-            let Some(next) = channels.get(at.map_or(0, |i| (i + 1) % channels.len())) else {
-                return;
-            };
-            next.id.clone()
-        };
-        self.channel = next;
+    /// The directory's next channel, round to the first, and its parts to check;
+    /// `None` before the channels are read.
+    pub fn step_channel(&mut self) -> Option<Fetch> {
+        let at = self.channels.iter().position(|c| c.id == self.channel);
+        let next = self.channels.get(at.map_or(0, |i| (i + 1) % self.channels.len()))?;
+        self.channel = next.id.clone();
         self.at = 0;
-        self.check_parts();
-        self.dirty.set(true);
+        Some(self.check_parts())
     }
 
     /// At the oldest build, where the left chevron goes out.
@@ -836,52 +728,39 @@ impl ProfileScreen {
         self.at == 0
     }
 
-    /// Run `job` on a thread, its reports going to this screen.
-    fn spawn(&self, job: impl FnOnce(&mut dyn FnMut(Step)) + Send + 'static) {
-        *self.step.borrow_mut() = Some(Step::Working(0, "Starting".into()));
-        let run = Job::stream("profile-update", move |tell| {
-            job(&mut |step| {
-                tell.send(step);
-            })
-        });
-        *self.running.borrow_mut() = Some(run);
-        self.dirty.set(true);
+    /// A run of `run` is starting: the screen shows it from its first report.
+    fn starting(&mut self, run: Run) -> Run {
+        self.step = Some(Step::Working(0, "Starting".into()));
+        run
     }
 
     /// Update every profile that goes to the chosen build, or the one it is
     /// narrowed to. Nothing happens while a run is under way.
-    pub fn start_update(&self) -> bool {
+    pub fn start_update(&mut self) -> Option<Run> {
         let offer = self.chosen();
         let parts = self.pending_parts();
         if self.busy() || (offer.is_none() && parts.is_empty()) {
-            return false;
+            return None;
         }
-        self.goal.borrow_mut().clear();
-        let force = self.forced();
-        let only = self.only_profile();
-        self.spawn(move |say| profile_update::update_all(offer, force, only, parts, say));
-        true
+        self.goal.clear();
+        let (force, only) = (self.forced(), self.only_profile());
+        Some(self.starting(Run::Update { offer, force, only, parts }))
     }
 
     /// Put the booted profile's kept build back. Asked for through a dialog first.
-    pub fn start_rollback(&self) -> bool {
-        let (Some(booted), Some(kept)) = (self.listing().and_then(|l| l.booted), self.kept())
-        else {
-            return false;
-        };
+    pub fn start_rollback(&mut self) -> Option<Run> {
+        let booted = self.listing().and_then(|l| l.booted.clone())?;
+        let kept = self.kept()?;
         if self.busy() {
-            return false;
+            return None;
         }
-        *self.goal.borrow_mut() =
-            format!("{} is back at build {kept}", boot::display_name(&booted));
-        self.spawn(profile_update::rollback);
-        true
+        self.goal = format!("{} is back at build {kept}", boot::display_name(&booted));
+        Some(self.starting(Run::Rollback))
     }
 }
 
 /// The 5G Modem app: which modem, by the port it is in, which of its pages is
-/// showing, where the cursor is on the main one, and the focus that has
-/// ModemManager read it closely while any of them is open.
+/// showing and where the cursor is on the main one.
 ///
 /// By port rather than by ModemManager's object: a modem that resets or switches
 /// SIM comes back as a new object in the same port, and the screen stays on it.
@@ -895,23 +774,22 @@ pub struct ModemScreen {
     pub page: crate::modem::Page,
     /// The item the cursor is on, on the main page.
     pub selected: usize,
+    /// This screen's modem, newest reading.
+    modem: Option<Modem>,
+    /// Whether the M.2 slot's radio is blocked.
+    blocked: bool,
     /// Whether the modem has been on this screen, which makes its absence a
     /// restart rather than no modem at all.
-    seen: std::cell::Cell<bool>,
-    generation: std::cell::Cell<u64>,
-    /// The SIM selector as last read, or `None` when it has to be read again: a
-    /// GPIO request a time, and asked for by every part of a redraw.
-    card: std::cell::Cell<Option<Option<flipper_sys::simsel::Card>>>,
-    speed: std::cell::RefCell<Speed>,
-    _focus: flipper_sys::modem_manager::Focus,
-    /// Held while the Signal page is open: the per-antenna readings.
-    antennas: std::cell::RefCell<Option<flipper_sys::modem_manager::AntennaFocus>>,
+    seen: bool,
+    /// The SIM selector, read for a modem behind it.
+    card: Option<Card>,
+    speed: Speed,
     /// A SIM switch whose restart has not run its course: when it was asked for,
     /// and whether the modem has left the bus since.
     switching: std::cell::Cell<Option<(std::time::Instant, bool)>>,
     /// The sysfs device of the modem last shown, for restarting one ModemManager
     /// has lost: switched to a card that is not there, it has no object.
-    last_physdev: std::cell::RefCell<String>,
+    last_physdev: String,
 }
 
 /// How long a SIM switch may hold the next one off, for a reset that never takes
@@ -928,17 +806,15 @@ struct Speed {
 }
 
 impl ModemScreen {
-    /// This screen's modem, newest reading.
-    fn modem(&self) -> Option<flipper_sys::modem_manager::Modem> {
-        let modems = flipper_sys::modem_manager::modems();
-        let found = flipper_sys::modem_manager::ordered(&modems)
+    /// Take ModemManager's newest reading of the modems.
+    fn modems(&mut self, all: Vec<(String, Modem)>, blocked: bool) {
+        let found = all
             .into_iter()
             .find(|(name, _)| self.key.is_empty() || *name == self.key)
-            .map(|(_, m)| m.clone())
-            .map(|m| if std::env::var_os("FLIPCTL_MASK_IDS").is_some() { masked(m) } else { m });
-        self.seen.set(self.seen.get() || found.is_some());
+            .map(|(_, m)| m);
+        self.seen |= found.is_some();
         if let Some(m) = &found {
-            self.last_physdev.replace(m.physdev.clone());
+            self.last_physdev.clone_from(&m.physdev);
         }
         // A switch is over once the modem has gone and come back.
         if let Some((at, gone)) = self.switching.get() {
@@ -948,7 +824,30 @@ impl ModemScreen {
                 self.switching.set(None);
             }
         }
-        found
+        self.modem = found;
+        self.blocked = blocked;
+    }
+
+    /// Take the data interface's counters; whether the speed changed.
+    fn counters(&mut self, at: Instant, rx: u64, tx: u64) -> bool {
+        let mut moved = false;
+        if let Some((then, rx0, tx0)) = self.speed.last {
+            let secs = at.duration_since(then).as_secs_f64().max(0.001);
+            let fresh = crate::modem::Rates {
+                down: Some(rx.saturating_sub(rx0) as f64 / secs),
+                up: Some(tx.saturating_sub(tx0) as f64 / secs),
+            };
+            moved = fresh != self.speed.rates;
+            self.speed.rates = fresh;
+        }
+        self.speed.last = Some((at, rx, tx));
+        moved
+    }
+
+    /// The interface of the modem's data connection, while it has one.
+    pub fn data_iface(&self) -> Option<&str> {
+        let bearer = self.modem.as_ref()?.bearer.as_ref()?;
+        bearer.connected.then_some(bearer.iface.as_str())
     }
 
     /// A SIM switch has been made and the modem has not restarted yet: the
@@ -967,49 +866,32 @@ impl ModemScreen {
         self.switching.set(Some((std::time::Instant::now(), false)));
     }
 
-    fn is_m2(m: Option<&flipper_sys::modem_manager::Modem>, key: &str) -> bool {
-        m.map_or(key == "M.2", |m| flipper_sys::modem_manager::port(&m.physdev).name == "M.2")
+    /// Whether the M.2 slot's radio is blocked.
+    pub fn blocked(&self) -> bool {
+        self.blocked
     }
 
     /// The main page, laid out.
     pub fn view(&self) -> crate::modem::MainView {
-        let m = self.modem();
-        let m2 = Self::is_m2(m.as_ref(), &self.key);
+        let m2 = self.has_switch();
         // From the switch on, not from when the modem's reset takes it off the
         // bus, some fifteen seconds later: the modem shown until then is the one
         // being restarted.
-        let m = m.filter(|_| !self.switching());
-        let blocked = m2 && flipper_sys::modem_manager::m2_blocked();
-        crate::modem::main_view(
-            m.as_ref(),
-            m2,
-            blocked,
-            self.seen.get(),
-            self.card(),
-            self.speed.borrow().rates,
-        )
+        let m = self.modem.as_ref().filter(|_| !self.switching());
+        crate::modem::main_view(m, m2, m2 && self.blocked, self.seen, self.card(), self.speed.rates)
     }
 
     /// Whether this modem has a radio switch to throw: the M.2 slot's.
     pub fn has_switch(&self) -> bool {
-        Self::is_m2(self.modem().as_ref(), &self.key)
+        self.modem.as_ref().map_or(self.key == "M.2", |m| {
+            flipper_sys::modem_manager::port(&m.physdev).name == "M.2"
+        })
     }
 
     /// Which card the board's SIM selector has the modem on. Only the M.2 slot
     /// is behind it; `None` for any other modem, and on a board without one.
-    pub fn card(&self) -> Option<flipper_sys::simsel::Card> {
-        if let Some(card) = self.card.get() {
-            return card;
-        }
-        let card = self.has_switch().then(flipper_sys::simsel::read).flatten();
-        self.card.set(Some(card));
-        card
-    }
-
-    /// Read the selector again on the next `card()`: it has been switched, or the
-    /// modem has changed.
-    pub fn forget_card(&self) {
-        self.card.set(None);
+    pub fn card(&self) -> Option<Card> {
+        self.card.filter(|_| self.has_switch())
     }
 
     /// The row the cursor is on, on a page that has one: the SIM page's switch,
@@ -1025,9 +907,10 @@ impl ModemScreen {
     /// This modem's sysfs device, for asking ModemManager about it by port, or
     /// the last one shown when ModemManager has none: a restart is still owed.
     pub fn physdev(&self) -> Option<String> {
-        self.modem()
-            .map(|m| m.physdev)
-            .or_else(|| Some(self.last_physdev.borrow().clone()).filter(|p| !p.is_empty()))
+        self.modem
+            .as_ref()
+            .map(|m| m.physdev.clone())
+            .or_else(|| Some(self.last_physdev.clone()).filter(|p| !p.is_empty()))
     }
 
     /// What each item on the main page is, in order.
@@ -1050,10 +933,9 @@ impl ModemScreen {
     /// The open page's rows, for the detail screen.
     fn rows(&self) -> Vec<DetailRow> {
         use crate::modem::Line;
-        let m = self.modem();
         let mut out = Vec::new();
         let lines =
-            crate::modem::page(self.page, m.as_ref(), self.card(), self.speed.borrow().rates);
+            crate::modem::page(self.page, self.modem.as_ref(), self.card(), self.speed.rates);
         for line in lines {
             match line {
                 Line::Head(t) => out.push(DetailRow { kind: 5, ..row(&t, "") }),
@@ -1073,69 +955,6 @@ impl ModemScreen {
         }
         out
     }
-
-    /// Whether anything on the open page has moved: ModemManager's readings, or
-    /// a second gone by for the speed while there is a connection to time.
-    pub fn take_dirty(&self) -> bool {
-        // The antennas are asked for only while the Signal page is the one open.
-        {
-            let mut held = self.antennas.borrow_mut();
-            let wanted = self.page == crate::modem::Page::Signal;
-            if wanted && held.is_none() {
-                *held = Some(flipper_sys::modem_manager::antenna_focus());
-            } else if !wanted {
-                *held = None;
-            }
-        }
-        let now = flipper_sys::modem_manager::generation();
-        let mut dirty = self.generation.replace(now) != now;
-        if dirty {
-            self.forget_card();
-        }
-        let iface = self.modem().and_then(|m| m.bearer).filter(|b| b.connected).map(|b| b.iface);
-        let mut speed = self.speed.borrow_mut();
-        let due = speed.last.is_none_or(|(at, _, _)| at.elapsed() >= Duration::from_secs(1));
-        if let (Some(iface), true) = (iface, due) {
-            let read = |what: &str| {
-                std::fs::read_to_string(format!("/sys/class/net/{iface}/statistics/{what}"))
-                    .ok()
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-            };
-            if let (Some(rx), Some(tx)) = (read("rx_bytes"), read("tx_bytes")) {
-                let at = std::time::Instant::now();
-                if let Some((then, rx0, tx0)) = speed.last {
-                    let secs = at.duration_since(then).as_secs_f64().max(0.001);
-                    let fresh = crate::modem::Rates {
-                        down: Some(rx.saturating_sub(rx0) as f64 / secs),
-                        up: Some(tx.saturating_sub(tx0) as f64 / secs),
-                    };
-                    dirty |= fresh != speed.rates;
-                    speed.rates = fresh;
-                }
-                speed.last = Some((at, rx, tx));
-            }
-        }
-        dirty
-    }
-}
-
-/// The modem with what identifies it, the SIM and the connection replaced by
-/// placeholders: for screenshots that go into public documentation. Set by
-/// `FLIPCTL_MASK_IDS`, and only ever by hand.
-fn masked(mut m: flipper_sys::modem_manager::Modem) -> flipper_sys::modem_manager::Modem {
-    m.imei = "860000000000000".into();
-    m.own_numbers = vec!["+447000000000".into()];
-    if let Some(sim) = m.sim.as_mut() {
-        sim.iccid = "89440000000000000000".into();
-        sim.imsi = "234150000000000".into();
-    }
-    if let Some(b) = m.bearer.as_mut() {
-        b.ipv4 = "10.0.0.2/30".into();
-        b.ipv4_gateway = "10.0.0.1".into();
-        b.ipv6 = "2001:db8:1a3:9f02::2/64".into();
-        b.dns = vec!["10.0.0.53".into(), "2001:db8::53".into()];
-    }
-    m
 }
 
 impl Live {
@@ -1156,19 +975,18 @@ impl Live {
 
     /// The 5G Modem app for the modem in port `key`, on its main page.
     pub fn modem(key: String) -> Self {
-        Live::Modem(ModemScreen {
+        Live::Modem(Box::new(ModemScreen {
             key,
             page: crate::modem::Page::Main,
             selected: 0,
-            seen: Default::default(),
-            generation: std::cell::Cell::new(flipper_sys::modem_manager::generation()),
-            card: Default::default(),
-            speed: Default::default(),
-            _focus: flipper_sys::modem_manager::focus(),
-            antennas: Default::default(),
+            modem: None,
+            blocked: false,
+            seen: false,
+            card: None,
+            speed: Speed::default(),
             switching: Default::default(),
-            last_physdev: Default::default(),
-        })
+            last_physdev: String::new(),
+        }))
     }
 
     /// The row the cursor is on, for a page that has one, or -1.
@@ -1188,91 +1006,20 @@ impl Live {
         }
     }
 
-    /// Start the poller for `which` at its prototype's cadence.
+    /// `which`, before anything is read for it.
     pub fn open(which: Detail) -> Self {
         match which {
-            // Most of it never changes; uptime and memory do, and two
-            // seconds is the cadence of the other pages that move.
-            // The installer's record is read once per opening, on the poller's
-            // thread: it takes sudo, and it only changes when someone writes it.
-            // The card's modes take sudo too, and are read again only for
-            // another card.
-            Detail::System => {
-                let install = std::sync::OnceLock::new();
-                let switch = std::sync::Mutex::new((String::new(), Default::default()));
-                Live::System(Watch::spawn(
-                    "watch-system",
-                    Duration::from_secs(2),
-                    System::default(),
-                    move || {
-                        let mut s = System {
-                            install: install.get_or_init(sysinfo::install).clone(),
-                            ..sysinfo::system()
-                        };
-                        if let Some(card) = &mut s.sd {
-                            let mut known = switch.lock().unwrap();
-                            if known.0 != card.serial {
-                                *known = (card.serial.clone(), sysinfo::sd_switch());
-                            }
-                            card.switch = known.1.clone();
-                        }
-                        s
-                    },
-                ))
-            }
-            // ethernet.js polls every two seconds.
-            Detail::Ethernet => Live::Ethernet(Watch::spawn(
-                "watch-ethernet",
-                Duration::from_secs(2),
-                Vec::new(),
-                flipper_sys::sysinfo::ethernet,
-            )),
-            // routing.js polls every second. This does not poll at all:
-            // rtnetlink announces a route changing, which is the only time the
-            // table can differ, and the page then updates at once rather than
-            // up to a second later.
-            Detail::Routing => Live::Routing(flipper_sys::route_watch::RouteWatch::open()),
-            // diskspace.js fetches once on enter; a slow re-read costs nothing
-            // and picks up a card inserted while the screen is open.
-            Detail::Disk => Live::Disk(Watch::spawn(
-                "watch-disk",
-                Duration::from_secs(5),
-                Disks::default(),
-                read_disks,
-            )),
-            // power.js polls every two seconds.
-            Detail::Battery => Live::Battery(Watch::spawn(
-                "watch-battery",
-                Duration::from_secs(2),
-                Battery::default(),
-                sysinfo::battery,
-            )),
+            Detail::System => Live::System(Box::default()),
+            Detail::Ethernet => Live::Ethernet(Vec::new()),
+            Detail::Routing => Live::Routing(Vec::new()),
+            Detail::Disk => Live::Disk(Disks::default()),
+            Detail::Battery => Live::Battery(Battery::default()),
             // Opened from a menu row this is `Live::modem` with that row's
             // modem. Opened by name, the first modem, which an empty key means.
             Detail::Modem => Live::modem(String::new()),
             Detail::Update => Live::Update(UpdateScreen::open()),
             Detail::Profile => Live::Profile(Box::new(ProfileScreen::open())),
-            Detail::Revisions => Live::Revisions(sysinfo::install()),
-        }
-    }
-
-    pub fn take_dirty(&self) -> bool {
-        match self {
-            Live::System(w) => w.take_dirty(),
-            Live::Ethernet(w) => w.take_dirty(),
-            Live::Routing(w) => w.take_dirty(),
-            Live::Disk(w) => w.take_dirty(),
-            Live::Battery(w) => w.take_dirty(),
-            Live::Modem(m) => m.take_dirty(),
-            Live::Update(u) => {
-                u.collect();
-                u.dirty.replace(false)
-            }
-            Live::Profile(p) => {
-                p.collect();
-                p.dirty.replace(false)
-            }
-            Live::Revisions(_) => false,
+            Detail::Revisions => Live::Revisions(sysinfo::Install::default()),
         }
     }
 
@@ -1281,10 +1028,10 @@ impl Live {
         match self {
             // The Ethernet page draws cards, not rows.
             Live::Ethernet(_) => Vec::new(),
-            Live::System(w) => system_rows(&w.get()),
-            Live::Routing(w) => routing_rows(&w.get()),
-            Live::Disk(w) => disk_rows(&w.get()),
-            Live::Battery(w) => battery_rows(&w.get()),
+            Live::System(s) => system_rows(s),
+            Live::Routing(r) => routing_rows(r),
+            Live::Disk(d) => disk_rows(d),
+            Live::Battery(b) => battery_rows(b),
             Live::Modem(m) => m.rows(),
             Live::Update(u) => update_rows(u, applying),
             Live::Profile(p) => profile_rows(p),
@@ -1331,8 +1078,8 @@ impl Live {
             }
             // A long page, read a section at a time, or taken away whole as a
             // QR code.
-            Live::System(w) => {
-                let revisions = if w.get().install.is_empty() { "" } else { "Revisions" };
+            Live::System(s) => {
+                let revisions = if s.install.is_empty() { "" } else { "Revisions" };
                 ["", revisions, "", "QR", self.next_stop(offset).map_or("", |s| s.1)]
             }
             Live::Revisions(_) => ["", "", "", "QR", self.next_stop(offset).map_or("", |s| s.1)],
@@ -1345,7 +1092,7 @@ impl Live {
     /// one flipctl was built from: in the QR rather than on the page.
     pub fn qr_lines(&self, commit: &str) -> Option<Vec<String>> {
         match self {
-            Live::System(w) => Some(system_qr(&w.get(), commit)),
+            Live::System(s) => Some(system_qr(s, commit)),
             Live::Revisions(i) => Some(revisions_qr(i)),
             _ => None,
         }
@@ -1354,19 +1101,13 @@ impl Live {
     /// Where the next-section key goes from `offset`, on the page that has one.
     pub fn next_stop(&self, offset: i32) -> Option<(i32, &'static str)> {
         let sections = match self {
-            Live::System(w) => system_sections(&w.get()),
+            Live::System(s) => system_sections(s),
             Live::Revisions(i) => revisions_sections(i),
             _ => return None,
         };
         let sections: Vec<_> =
             sections.into_iter().map(|(name, rows)| (name, rows.len())).collect();
         Some(next_stop(&sections, offset))
-    }
-
-    /// Start the update, if this is the screen that has one to start.
-    pub fn start_update(&self) -> Option<Job<update::Progress>> {
-        let Live::Update(u) = self else { return None };
-        u.start()
     }
 
     /// Whether the chevron row, if this screen has one, is at either end.
@@ -1387,20 +1128,21 @@ impl Live {
         }
     }
 
-    /// Next channel, if this is the screen that has one.
-    pub fn step_channel(&mut self) -> bool {
+    /// Next channel, if this is the screen that has one, with the reads it
+    /// asks for.
+    pub fn step_channel(&mut self) -> Option<Vec<Outcome>> {
         match self {
             Live::Update(u) => u.step_channel(),
             Live::Profile(p) if !p.busy() && p.finished().is_none() => {
                 if p.forced() {
                     p.step_only()
                 } else {
-                    p.step_channel()
+                    return Some(p.step_channel().map(Outcome::Fetch).into_iter().collect());
                 }
             }
-            _ => return false,
+            _ => return None,
         }
-        true
+        Some(Vec::new())
     }
 }
 
@@ -2079,7 +1821,7 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
     if p.loading() {
         return vec![text("Checking the build server...")];
     }
-    let listing = match p.listing.borrow().clone() {
+    let listing = match p.listing.clone() {
         Some(Ok(l)) => l,
         Some(Err(why)) => {
             let mut out = vec![row("Cannot check for updates", "")];
@@ -2115,7 +1857,7 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
         out.push(row(part.part.label(), &part.value()));
     }
     out.push(divider());
-    match p.step.borrow().clone() {
+    match p.step.clone() {
         Some(Step::Working(pct, step)) => {
             out.push(row(&step, ""));
             out.push(gauge(&format!("{pct}%"), i32::from(pct)));
@@ -2123,7 +1865,7 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
         }
         Some(Step::Done(results)) => {
             out.push(row("Done", ""));
-            out.extend(wrapped(&p.goal.borrow()));
+            out.extend(wrapped(&p.goal));
             for said in &results {
                 out.extend(wrapped(said));
             }
@@ -2162,7 +1904,7 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
                     out.push(no_version());
                     let label = p.channel_label();
                     out.push(row("Channel", &label));
-                    let none = if p.channels.borrow().is_empty() {
+                    let none = if p.channels.is_empty() {
                         "the update server did not answer".to_string()
                     } else {
                         format!("no newer {label} build")
@@ -2211,15 +1953,14 @@ pub enum DetailView<'a> {
 /// The detail screen that is open, and where it is scrolled to.
 #[derive(Default)]
 pub struct Page {
-    /// The open detail screen and its poller, or None on a menu. Dropping this is
-    /// the equivalent of the prototype's `exit()`: the polling thread stops.
+    /// The open detail screen, or None on a menu.
     pub live: Option<Live>,
     pub offset: i32,
     /// Whether the detail page is showing as its QR code.
     pub qr: bool,
     /// System info while Software Revisions is open over it, with where it was
-    /// scrolled to. Kept rather than reopened, so its poller stays warm and Back
-    /// lands on the same line.
+    /// scrolled to. Kept rather than reopened, so it is still read and Back lands
+    /// on the same line.
     pub parked: Option<(Live, i32)>,
     /// The Ethernet page's selected card, and its open dump.
     pub eth_selected: i32,
@@ -2230,25 +1971,103 @@ pub struct Page {
     /// even though the poller has nothing new.
     pub dirty: bool,
     pub applying: Applying,
-    pub apply_job: Option<Job<update::Progress>>,
 }
 
 impl Page {
-    /// Open `live`, at its top.
-    pub fn open(&mut self, live: Live) {
+    /// Open `live`, at its top; the reads it asks for first.
+    pub fn open(&mut self, mut live: Live) -> Vec<Outcome> {
+        let first = match &mut live {
+            Live::Update(_) => vec![Fetch::UpdateList],
+            Live::Profile(p) => p.first_reads(),
+            _ => Vec::new(),
+        };
         self.live = Some(live);
         self.parked = None;
         self.offset = 0;
         self.qr = false;
-        // Build the rows now rather than waiting for the poller: its first fetch
-        // can equal the value the watch started with, in which case it never
-        // reports dirty and the previous screen's rows would stay.
+        // Build the rows now rather than waiting for a reading: the first can equal
+        // what the screen opened with, and then none comes and the previous
+        // screen's rows would stay.
         self.dirty = true;
         self.applying = Applying::No;
-        self.apply_job = None;
+        first.into_iter().map(Outcome::Fetch).collect()
     }
 
-    /// Leave it. Dropping the screen stops its poller.
+    /// The screen the shell reads for: System info under Software Revisions.
+    pub fn source(&self) -> Option<Detail> {
+        self.parked.as_ref().map(|(l, _)| l).or(self.live.as_ref()).map(Live::detail)
+    }
+
+    /// The 5G Modem app, on any of its pages.
+    pub fn modem(&self) -> Option<&ModemScreen> {
+        match &self.live {
+            Some(Live::Modem(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Take what the shell read for the open screen.
+    pub fn feed(&mut self, reading: Reading) {
+        if let Reading::Progress(p) = reading {
+            return self.progress(p);
+        }
+        // System info under Software Revisions is still read.
+        let live = match (&reading, &mut self.parked) {
+            (Reading::System(_), Some((l, _))) => l,
+            _ => match &mut self.live {
+                Some(l) => l,
+                None => return,
+            },
+        };
+        let fresh = match (live, reading) {
+            (Live::System(s), Reading::System(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Ethernet(s), Reading::Ethernet(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Routing(s), Reading::Routing(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Disk(s), Reading::Disk(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Battery(s), Reading::Battery(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Revisions(s), Reading::Revisions(r)) => {
+                *s = r;
+                true
+            }
+            (Live::Modem(m), Reading::Modems(all, blocked)) => {
+                m.modems(all, blocked);
+                true
+            }
+            (Live::Modem(m), Reading::Card(card)) => {
+                m.card = card;
+                true
+            }
+            (Live::Modem(m), Reading::Counters(at, rx, tx)) => m.counters(at, rx, tx),
+            (Live::Update(u), Reading::UpdateList(r)) => {
+                u.cdn = Some(r);
+                true
+            }
+            (Live::Update(u), Reading::UpdateBuilds(r)) if u.builds.is_some() => {
+                u.builds = Some(Some(r));
+                true
+            }
+            (Live::Profile(p), r) => p.feed(r),
+            _ => false,
+        };
+        self.dirty |= fresh;
+    }
+
+    /// Leave it.
     pub fn close(&mut self) {
         self.live = None;
         self.parked = None;
@@ -2282,10 +2101,9 @@ impl Page {
 
     /// The Ethernet page's keys. `None` on any other page.
     pub fn ethernet_key(&mut self, event: KeyEvent) -> Option<Vec<Outcome>> {
-        let Some(Live::Ethernet(w)) = self.live.as_ref() else {
+        let Some(Live::Ethernet(ifaces)) = self.live.as_ref() else {
             return None;
         };
-        let ifaces = w.get();
         let count = ifaces.len() as i32;
         let mut out = Vec::new();
         // The dump owns every key while it is open, and scrolls a row at a time
@@ -2374,10 +2192,11 @@ impl Page {
                 u.reset_taps();
             } else if event.down && self.applying == Applying::No && u.ptt(Instant::now()) {
                 eprintln!("action         reinstall unlocked for build server builds");
+                out.push(Outcome::Fetch(Fetch::UpdateBuilds));
                 self.dirty = true;
             }
         }
-        let open = self.live.as_ref()?;
+        self.live.as_ref()?;
         // The code covers the page, so only the key that closes it does anything
         // while it is up.
         if self.qr {
@@ -2386,16 +2205,21 @@ impl Page {
             }
             return Some(out);
         }
-        let total = open.rows(&self.applying).len() as i32;
-        let max = (total - count::DETAIL_VISIBLE_ROWS).max(0);
-        if let Live::Profile(p) = open {
+        if let Some(Live::Profile(p)) = self.live.as_mut() {
             if event.key != FlipperKey::Ptt {
                 p.reset_taps();
-            } else if event.down && p.ptt(Instant::now()) {
-                eprintln!("action         profile update unlocked for --force");
-                self.dirty = true;
+            } else if event.down {
+                let reads = p.ptt(Instant::now());
+                if !reads.is_empty() {
+                    eprintln!("action         profile update unlocked for --force");
+                    out.extend(reads.into_iter().map(Outcome::Fetch));
+                    self.dirty = true;
+                }
             }
         }
+        let open = self.live.as_ref()?;
+        let total = open.rows(&self.applying).len() as i32;
+        let max = (total - count::DETAIL_VISIBLE_ROWS).max(0);
         let buttons = open.buttons(&self.applying, self.offset);
         match event.key {
             FlipperKey::Down => {
@@ -2458,9 +2282,7 @@ impl Page {
             // The screen follows from sysfs on the redraw.
             (FlipperKey::Ok, Some(What::Radio)) if m.has_switch() => {
                 self.dirty = true;
-                return vec![Outcome::Do(Effect::ModemRadio {
-                    block: !flipper_sys::modem_manager::m2_blocked(),
-                })];
+                return vec![Outcome::Do(Effect::ModemRadio { block: !m.blocked() })];
             }
             _ => Some(Page::Main),
         };
@@ -2527,8 +2349,8 @@ impl Page {
             // Software Revisions, over System info, when there is a record to
             // show: the key is blank otherwise. The record System info already
             // read, rather than asking for it again on this thread.
-            (FlipperKey::View, Some(Live::System(w))) if !self.qr && button(1) == "Revisions" => {
-                let install = w.get().install;
+            (FlipperKey::View, Some(Live::System(s))) if !self.qr && button(1) == "Revisions" => {
+                let install = s.install.clone();
                 if let Some(system) = self.live.take() {
                     self.parked = Some((system, self.offset));
                 }
@@ -2568,8 +2390,9 @@ impl Page {
             (FlipperKey::Run, Some(_)) => return vec![Outcome::Do(Effect::ComponentUpdate)],
             // The channel, on the soft key its label sits over.
             (FlipperKey::View, Some(l)) => {
-                if l.step_channel() {
+                if let Some(reads) = l.step_channel() {
                     self.dirty = true;
+                    return reads;
                 }
             }
             _ => {}
@@ -2577,34 +2400,40 @@ impl Page {
         Vec::new()
     }
 
-    /// Start the profile update the page offers, once the shell allows it.
-    pub fn start_profile_update(&mut self) {
-        if let Some(Live::Profile(p)) = self.live.as_ref() {
-            if p.start_update() {
-                eprintln!("action         profile update starting");
-                self.dirty = true;
-            }
-        }
+    /// Start the profile update the page offers, once the shell allows it: the
+    /// run for the shell to start.
+    pub fn start_profile_update(&mut self) -> Option<Run> {
+        let Some(Live::Profile(p)) = self.live.as_mut() else { return None };
+        let run = p.start_update()?;
+        self.dirty = true;
+        Some(run)
     }
 
-    /// Start the image update the page offers, once the shell allows it.
-    pub fn start_component_update(&mut self) {
-        if let Some(job) = self.live.as_ref().and_then(|l| l.start_update()) {
-            self.applying = Applying::Fetching(0, 0);
-            self.apply_job = Some(job);
-            eprintln!("action         update starting");
-        }
+    /// Start the rollback the page offers, once asked: the run for the shell to
+    /// start.
+    pub fn start_rollback(&mut self) -> Option<Run> {
+        let Some(Live::Profile(p)) = self.live.as_mut() else { return None };
+        let run = p.start_rollback()?;
+        self.dirty = true;
+        Some(run)
+    }
+
+    /// Start the image update the page offers, once the shell allows it: the
+    /// image for the shell to fetch and boot, which reports as `Reading::Progress`.
+    pub fn start_component_update(&mut self) -> Option<Image> {
+        let Some(Live::Update(u)) = self.live.as_ref() else { return None };
+        let image = u.chosen()?;
+        self.applying = Applying::Fetching(0, 0);
+        eprintln!("action         update starting");
+        Some(image)
     }
 
     /// What changed on the open screen since the last frame, if anything.
     pub fn frame(&mut self, commit: &str) -> Option<DetailView<'_>> {
         match self.live.as_ref()? {
-            Live::Ethernet(w) => {
-                if !(w.take_dirty() || self.dirty) {
-                    return None;
-                }
+            _ if !self.dirty => None,
+            Live::Ethernet(ifaces) => {
                 self.dirty = false;
-                let ifaces = w.get();
                 self.eth_selected = self.eth_selected.clamp(0, (ifaces.len() as i32 - 1).max(0));
                 // The dump reads the page's own poll, so it stays live while open.
                 let (rows, total) = match ifaces.get(self.eth_selected as usize) {
@@ -2613,7 +2442,7 @@ impl Page {
                 };
                 self.eth_content_h = total;
                 Some(DetailView::Ethernet {
-                    links: eth_links(&ifaces),
+                    links: eth_links(ifaces),
                     selected: self.eth_selected,
                     rows,
                     total,
@@ -2621,16 +2450,10 @@ impl Page {
                 })
             }
             l if l.modem_main().is_some() => {
-                if !(l.modem_main().unwrap().take_dirty() || self.dirty) {
-                    return None;
-                }
                 self.dirty = false;
                 self.live.as_ref().and_then(Live::modem_main).map(DetailView::Modem)
             }
             open => {
-                if !(open.take_dirty() || self.dirty) {
-                    return None;
-                }
                 self.dirty = false;
                 let rows = open.rows(&self.applying);
                 let max = (rows.len() as i32 - count::DETAIL_VISIBLE_ROWS).max(0);
@@ -2654,39 +2477,21 @@ impl Page {
         }
     }
 
-    /// An update's progress: every report the fetch thread has made since the
-    /// last frame, so a download that outruns the panel shows its newest number
-    /// rather than working through a queue one frame at a time.
-    pub fn tick(&mut self) {
-        let Some(job) = self.apply_job.as_ref() else { return };
-        loop {
-            match job.poll() {
-                Poll::Ready(update::Progress::Fetching(so_far, total)) => {
-                    self.applying = Applying::Fetching(so_far, total);
-                    self.dirty = true;
-                }
-                // On disk. What follows is the kexec, which does not return.
-                Poll::Ready(update::Progress::Ready(path)) => {
-                    eprintln!("action         update fetched to {}", path.display());
-                    self.applying = Applying::Booting;
-                    self.dirty = true;
-                }
-                Poll::Ready(update::Progress::Failed(e)) => {
-                    eprintln!("action         update failed: {e}");
-                    self.applying = Applying::Failed(e);
-                    self.apply_job = None;
-                    self.dirty = true;
-                    break;
-                }
-                Poll::Pending => break,
-                // The thread is gone. On a real update this is the kexec having
-                // happened, and nothing after it runs.
-                Poll::Lost => {
-                    self.apply_job = None;
-                    break;
-                }
+    /// An update's progress.
+    fn progress(&mut self, p: update::Progress) {
+        self.applying = match p {
+            update::Progress::Fetching(so_far, total) => Applying::Fetching(so_far, total),
+            // On disk. What follows is the kexec, which does not return.
+            update::Progress::Ready(path) => {
+                eprintln!("action         update fetched to {}", path.display());
+                Applying::Booting
             }
-        }
+            update::Progress::Failed(e) => {
+                eprintln!("action         update failed: {e}");
+                Applying::Failed(e)
+            }
+        };
+        self.dirty = true;
     }
 }
 
@@ -2786,13 +2591,7 @@ mod tests {
     }
 
     fn system() -> Live {
-        let fixed = System::default();
-        Live::System(Watch::spawn(
-            "watch-system",
-            Duration::from_secs(60),
-            fixed.clone(),
-            move || fixed.clone(),
-        ))
+        Live::System(Box::default())
     }
 
     fn revisions() -> Page {
@@ -2850,5 +2649,69 @@ mod tests {
         assert!(page.frame("abc").is_none());
         page.act(FlipperKey::Edit);
         assert!(matches!(page.frame("abc"), Some(DetailView::Rows { qr: Some(Some(_)), .. })));
+    }
+
+    #[test]
+    fn a_reading_under_revisions_goes_to_system_info() {
+        let mut page = revisions();
+        page.parked = Some((system(), 0));
+        assert_eq!(page.source(), Some(Detail::System));
+        page.frame("abc");
+        let install = sysinfo::Install { bundle: Some(Default::default()), ..Default::default() };
+        page.feed(Reading::System(Box::new(System { install, ..System::default() })));
+        assert!(page.frame("abc").is_some());
+        assert!(matches!(&page.parked, Some((Live::System(s), _)) if !s.install.is_empty()));
+    }
+
+    #[test]
+    fn reinstall_asks_for_its_list_and_the_builds_once_unlocked() {
+        let mut page = Page::default();
+        assert_eq!(page.open(Live::open(Detail::Update)), vec![Outcome::Fetch(Fetch::UpdateList)]);
+        let Some(Live::Update(u)) = &page.live else { unreachable!() };
+        assert!(u.loading());
+        page.feed(Reading::UpdateList(Err("offline".into())));
+        let Some(Live::Update(u)) = &page.live else { unreachable!() };
+        assert!(!u.loading());
+        // Builds that were never asked for are not taken.
+        page.feed(Reading::UpdateBuilds(Ok(Vec::new())));
+        let Some(Live::Update(u)) = &page.live else { unreachable!() };
+        assert!(u.builds.is_none());
+        let asked: Vec<_> =
+            (0..FORCE_TAPS).flat_map(|_| page.key(press(FlipperKey::Ptt))).flatten().collect();
+        assert_eq!(asked, vec![Outcome::Fetch(Fetch::UpdateBuilds)]);
+    }
+
+    #[test]
+    fn a_profile_run_is_busy_until_its_last_report() {
+        let mut page = Page::default();
+        let reads = page.open(Live::open(Detail::Profile));
+        assert_eq!(reads.len(), 3);
+        assert!(page.start_rollback().is_none());
+        let Some(Live::Profile(p)) = page.live.as_mut() else { unreachable!() };
+        p.step = Some(Step::Working(0, "Starting".into()));
+        assert!(p.busy() && p.finished().is_none());
+        page.feed(Reading::Step(Step::Done(Vec::new())));
+        let Some(Live::Profile(p)) = &page.live else { unreachable!() };
+        assert!(!p.busy() && matches!(p.finished(), Some(Step::Done(_))));
+    }
+
+    #[test]
+    fn the_modem_takes_its_own_port_and_times_its_speed() {
+        let mut page = Page::default();
+        page.open(Live::modem("USB".into()));
+        let modem = |physdev: &str| Modem { physdev: physdev.into(), ..Modem::default() };
+        page.feed(Reading::Modems(
+            vec![("M.2".into(), modem("/pci0")), ("USB".into(), modem("/usb1"))],
+            true,
+        ));
+        let m = page.modem().unwrap();
+        assert_eq!(m.physdev().as_deref(), Some("/usb1"));
+        assert!(!m.has_switch() && m.blocked());
+        let at = Instant::now();
+        page.frame("abc");
+        page.feed(Reading::Counters(at, 0, 0));
+        assert!(page.frame("abc").is_none());
+        page.feed(Reading::Counters(at + Duration::from_secs(1), 1000, 10));
+        assert!(page.frame("abc").is_some());
     }
 }

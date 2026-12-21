@@ -169,6 +169,8 @@ pub(crate) struct Shell {
     pub(crate) router: crate::router::Router,
     pub(crate) modal: crate::dialog::Modal,
     pub(crate) detail_page: crate::detail::Page,
+    /// What the open detail page reads, gone with it.
+    pub(crate) detail_feeds: crate::detail::Feeds,
     pub(crate) deps_view: crate::apps::DepsView,
     pub(crate) boot_screen: crate::screens::BootScreen,
     pub(crate) keyboard: crate::dialog::Keyboard,
@@ -359,6 +361,7 @@ impl Shell {
             },
             modal: Modal::default(),
             detail_page: detail::Page { dirty: true, ..Default::default() },
+            detail_feeds: detail::Feeds::default(),
             deps_view: DepsView {
                 stage: None,
                 log: Vec::new(),

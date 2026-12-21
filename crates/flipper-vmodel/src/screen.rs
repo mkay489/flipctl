@@ -52,6 +52,17 @@ pub enum Fetch {
     WifiDetails(String),
     /// The app catalogue's index, for the App Manager's Install tab.
     Catalogue,
+    /// The installers the update directory offers, for Reinstall.
+    UpdateList,
+    /// The build server's dev builds, for Reinstall once unlocked.
+    UpdateBuilds,
+    /// What update-profile offers: the newer builds, or with `all` every one.
+    ProfileList { all: bool },
+    /// The update directory's channels, for Update Flipper OS.
+    ProfileChannels,
+    /// Boot Menu, Recovery and MCU Firmware checked against a source, each
+    /// reporting as it is read.
+    Parts(flipper_sys::component::Source),
 }
 
 /// A screen to go to.

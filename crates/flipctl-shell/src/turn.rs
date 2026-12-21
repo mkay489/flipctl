@@ -129,7 +129,7 @@ impl Shell {
     /// radios and the USB-C port always, the routing table while its page is open.
     fn sources(&self) -> Vec<&dyn Source> {
         let mut all: Vec<&dyn Source> = vec![&self.net, &self.usb.watch];
-        if let Some(detail::Live::Routing(routes)) = self.detail_page.live.as_ref() {
+        if let Some(routes) = self.detail_feeds.source() {
             all.push(routes);
         }
         all
@@ -669,6 +669,7 @@ impl Shell {
         {
             self.detail_page.close();
         }
+        self.detail_feeds.follow(&self.detail_page);
         // Stepped out of rather than backed out of: the deck, an app launched over
         // it, anything that changes the screen without the menu's own Back. Same
         // principle as a screen's pollers, and the same two exceptions -- the deck
