@@ -9,6 +9,7 @@ use crate::menu;
 use crate::panel::Key;
 #[cfg(feature = "device")]
 use crate::switcher::stash_front;
+use flipper_ui::idle::Face;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 #[cfg(feature = "device")]
@@ -109,12 +110,10 @@ pub(crate) fn apply_idle(
     screen.set_profile(idle.profile.as_str().into());
     // No profiles on this machine means no row for one, and the rest moves up.
     screen.set_has_profile(flipper_ui::boot::available());
-    // Desktop Computer has the animated computer and Basic the dolphin, both with the
-    // widgets; every other profile keeps the readouts and the address list.
-    let kind = flipper_ui::boot::icon_key(&idle.profile, "");
-    show_idle_anim(screen, kind == "desktop");
-    screen.set_idle_mascot(kind == "basic");
-    screen.set_idle_classic(!matches!(kind, "desktop" | "basic"));
+    let face = Face::of(&idle.profile);
+    show_idle_anim(screen, face == Face::Desktop);
+    screen.set_idle_mascot(face == Face::Basic);
+    screen.set_idle_classic(face == Face::Classic);
     // Clamped here as well as on a key: a cable coming out shortens the list, and a
     // window left past the end drew every line invisible and an empty screen.
     let lines = flipper_ui::idle::idle_lines(&idle.links);
@@ -170,6 +169,25 @@ pub(crate) struct Home {
     pub(crate) hdmi_live: Option<flipper_ui::watch::Watch<String>>,
     pub(crate) talk: flipper_ui::mascot::Talk,
     pub(crate) talk_fresh: bool,
+    /// What the dolphin was last shown saying, and the animation's frame.
+    pub(crate) said: flipper_ui::mascot::View,
+    pub(crate) anim_frame: i32,
+}
+
+#[cfg(feature = "device")]
+impl Home {
+    /// What the home screen is, by the booted profile.
+    pub(crate) fn face(&self) -> Face {
+        Face::of(&self.idle.profile)
+    }
+
+    /// The dolphin's bubble gone.
+    fn hush(&mut self, screen: &flipper_ui::ui::Root) {
+        self.said.shown = false;
+        self.said.mouth_open = false;
+        screen.set_idle_talk(false);
+        screen.set_idle_mouth(false);
+    }
 }
 
 /// The boot menu, while it is open. All of it -- the profiles, the cursor, the
@@ -274,14 +292,12 @@ impl crate::panel::Shell {
 
     /// The home screen's dolphin and its animation.
     pub(crate) fn mascot_tick(&mut self, started: Instant) {
-        if self.router.at() != Screen::Idle && !self.home.talk_fresh && self.screen.get_idle_talk()
-        {
+        if self.router.at() != Screen::Idle && !self.home.talk_fresh && self.home.said.shown {
             let now = started.elapsed();
             self.home.talk.close(now.as_millis() as u64, now.as_nanos() as u64 / 1000);
-            self.screen.set_idle_talk(false);
-            self.screen.set_idle_mouth(false);
+            self.home.hush(&self.screen);
         }
-        if self.screen.get_idle_mascot() && self.router.at() == Screen::Idle {
+        if self.home.face() == Face::Basic && self.router.at() == Screen::Idle {
             let now = started.elapsed();
             // The first arrival on the home screen after start opens with a greeting.
             if self.home.talk_fresh {
@@ -289,16 +305,11 @@ impl crate::panel::Shell {
                 self.home.talk_fresh = false;
             }
             let v = self.home.talk.tick(now.as_millis() as u64, now.as_nanos() as u64 / 1000);
-            if v.shown && v.line != self.screen.get_idle_joke().as_str() {
+            if v.shown && v.line != self.home.said.line {
                 eprintln!("mascot         says {:?}", v.line);
             }
-            if v.shown != self.screen.get_idle_talk()
-                || v.line_typed.len() + v.sub_typed.len()
-                    != (self.screen.get_idle_joke_typed().len()
-                        + self.screen.get_idle_joke_sub_typed().len())
-                || v.mouth_open != self.screen.get_idle_mouth()
-                || v.line != self.screen.get_idle_joke().as_str()
-            {
+            if v != self.home.said {
+                self.home.said = v;
                 self.screen.set_idle_talk(v.shown);
                 self.screen.set_idle_joke(v.line.into());
                 self.screen.set_idle_joke_sub(v.sub.into());
@@ -307,10 +318,11 @@ impl crate::panel::Shell {
                 self.screen.set_idle_mouth(v.mouth_open);
             }
         }
-        if self.screen.get_idle_anim() && self.router.at() == Screen::Idle {
+        if self.home.face() == Face::Desktop && self.router.at() == Screen::Idle {
             let frame = flipper_ui::anim::LINUX_HOME_SCREEN_ANIMATION
                 .frame_at(started.elapsed().as_millis());
-            if frame != self.screen.get_idle_anim_frame() {
+            if frame != self.home.anim_frame {
+                self.home.anim_frame = frame;
                 self.screen.set_idle_anim_frame(frame);
             }
         }
@@ -409,12 +421,11 @@ impl crate::panel::Shell {
     pub(crate) fn idle_key(&mut self, event: flipper_ui::KeyEvent, started: Instant) -> Key {
         // Back closes the dolphin's bubble on Basic.
         if matches!(event.key, FlipperKey::Back | FlipperKey::Escape)
-            && self.screen.get_idle_mascot()
+            && self.home.face() == Face::Basic
         {
             let now = started.elapsed();
             if self.home.talk.close(now.as_millis() as u64, now.as_nanos() as u64 / 1000) {
-                self.screen.set_idle_talk(false);
-                self.screen.set_idle_mouth(false);
+                self.home.hush(&self.screen);
                 self.window.request_redraw();
                 return Key::Taken;
             }
@@ -424,7 +435,8 @@ impl crate::panel::Shell {
         // them: a machine with several ports, a gadget and a VPN has more than
         // fits, so the keys move the window. How many fit comes from the screen,
         // which is where the geometry lives. Only the classic screen has them.
-        if self.screen.get_idle_classic() && matches!(event.key, FlipperKey::Up | FlipperKey::Down)
+        if self.home.face() == Face::Classic
+            && matches!(event.key, FlipperKey::Up | FlipperKey::Down)
         {
             let lines = flipper_ui::idle::idle_lines(&self.home.idle.links);
             let last = flipper_ui::idle::idle_scroll_max(&lines, self.screen.get_links_h() as i32);

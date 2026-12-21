@@ -2,6 +2,26 @@
 
 use crate::status::Link;
 
+/// What the home screen is, by the booted profile: Desktop Computer has the
+/// animated computer and Basic the dolphin, both with the widgets; every other
+/// profile keeps the readouts and the address list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Desktop,
+    Basic,
+    Classic,
+}
+
+impl Face {
+    pub fn of(profile: &str) -> Self {
+        match crate::boot::icon_key(profile, "") {
+            "desktop" => Face::Desktop,
+            "basic" => Face::Basic,
+            _ => Face::Classic,
+        }
+    }
+}
+
 /// One line of the idle screen's address list: an interface's first line carries its
 /// name, and every line after it is one more address.
 #[derive(Clone, PartialEq, Eq, Debug)]

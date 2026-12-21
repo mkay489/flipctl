@@ -67,6 +67,16 @@ if grep -rn 'get_screen\|set_screen' crates/flipctl-shell/src | grep -v 'src/rou
 fi
 echo "router: the only way to the screen"
 
+echo "== the shell tells the window, never asks it =="
+# State read back from the window is state with two owners, and the view models
+# are the one that counts. links_h is the exception: a height the idle layout
+# works out, which is a measurement rather than state.
+if grep -rn 'screen\.get_' crates/flipctl-shell/src | grep -v 'get_links_h()'; then
+    echo "the shell reads the window: keep that state in Rust"
+    exit 1
+fi
+echo "window: written, not read"
+
 # Both of these need a tool that is not part of the build, so they say what is
 # missing rather than failing the suite on a machine that has not installed it.
 # CI installs both, so there they are checks and not notices.

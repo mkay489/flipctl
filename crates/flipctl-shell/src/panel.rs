@@ -324,6 +324,8 @@ impl Shell {
                 hdmi_live: None,
                 talk: flipper_ui::mascot::Talk::new(0),
                 talk_fresh: true,
+                said: Default::default(),
+                anim_frame: -1,
             },
             app_list: AppList {
                 apps: flipper_ui::bundle::discover_all(&outside.app_roots),

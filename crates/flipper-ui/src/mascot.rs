@@ -27,7 +27,7 @@ enum State {
     Saying { joke: usize, since: u64 },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
     pub shown: bool,
     pub line: &'static str,
