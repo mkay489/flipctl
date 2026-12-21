@@ -826,9 +826,7 @@ impl crate::panel::Shell {
                                 flipper_ui::modem_manager::reset(&dev);
                             }
                             m.page = flipper_ui::modem::Page::Main;
-                            let trail = self.menu.crumb(menu::Detail::Modem.title());
-                            self.screen.set_breadcrumb(trail.as_str().into());
-                            self.router.show(&self.screen, Screen::Modem);
+                            self.show_detail();
                         }
                         Err(e) => eprintln!("modem          sim switch: {e}"),
                     }

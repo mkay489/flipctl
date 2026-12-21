@@ -5,8 +5,6 @@
 #[cfg(feature = "device")]
 use crate::apps::{app_labels, app_rows, apply_app_list, apply_manager, MANAGER_TITLE};
 #[cfg(feature = "device")]
-use crate::detail;
-#[cfg(feature = "device")]
 use crate::dialog::{Dialog, DialogAct};
 #[cfg(all(feature = "device", feature = "wayland"))]
 use crate::hosted::BROWSER_BUNDLE;
@@ -190,40 +188,36 @@ impl crate::panel::Shell {
                     self.ask_usb_power(port);
                 }
             }
+            Ask::SimSwitch { to } => {
+                self.modal.dialog = Some(Dialog {
+                    lines: vec![format!("Switch to {to}?"), "The modem restarts".into()],
+                    left: "Cancel",
+                    right: "Switch",
+                    act: DialogAct::SimSwitch,
+                });
+            }
+            Ask::ForceUpdate { build, modified } => {
+                self.modal.dialog = Some(Dialog {
+                    lines: std::iter::once(format!("Force update to build {build}?"))
+                        .chain(modified.then(|| "Package and system changes are dropped".into()))
+                        .collect(),
+                    left: "Back",
+                    right: "Update",
+                    act: DialogAct::ForceUpdate,
+                });
+            }
+            Ask::Rollback { kept } => {
+                self.modal.dialog = Some(Dialog {
+                    lines: vec![
+                        format!("Go back to build {kept}?"),
+                        "The current profile version will be deleted".into(),
+                    ],
+                    left: "Back",
+                    right: "Rollback",
+                    act: DialogAct::Rollback,
+                });
+            }
         }
-    }
-
-    /// Open one of the detail screens from the menu row under the cursor.
-    pub(crate) fn open_detail(&mut self, which: Detail) {
-        // A `5G Modem` entry opens its own modem.
-        self.detail_page.live = Some(if which == Detail::Modem {
-            detail::Live::modem(self.menu.modem_key(&machine()))
-        } else {
-            detail::Live::open(which)
-        });
-        self.detail_page.parked = None;
-        self.detail_page.offset = 0;
-        self.detail_page.qr = false;
-        // Build the rows now rather than waiting for the poller: its first fetch
-        // can equal the value the watch started with, in which case it never
-        // reports dirty and the previous screen's rows would stay.
-        self.detail_page.dirty = true;
-        self.detail_page.applying = detail::Applying::No;
-        self.detail_page.apply_job = None;
-        // Push the crumb so the trail reads "> Settings > Battery info", which is
-        // what the prototype's stack-derived breadcrumb gives.
-        self.menu.leave();
-        let trail = self.menu.crumb(which.title());
-        self.screen.set_breadcrumb(trail.as_str().into());
-        self.router.show(
-            &self.screen,
-            match which {
-                Detail::Ethernet => Screen::Ethernet,
-                Detail::Modem => Screen::Modem,
-                _ => Screen::Detail,
-            },
-        );
-        eprintln!("detail         {}", which.title());
     }
 
     /// The Wi-Fi page, with its two pollers. They start here and stop when the

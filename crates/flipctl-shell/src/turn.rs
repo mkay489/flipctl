@@ -667,9 +667,7 @@ impl Shell {
                 Screen::Detail | Screen::Ethernet | Screen::Modem | Screen::Switcher
             )
         {
-            self.detail_page.live = None;
-            self.detail_page.eth_open = false;
-            self.detail_page.eth_scroll = 0.0;
+            self.detail_page.close();
         }
         // Stepped out of rather than backed out of: the deck, an app launched over
         // it, anything that changes the screen without the menu's own Back. Same

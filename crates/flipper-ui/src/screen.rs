@@ -32,6 +32,8 @@ pub enum Outcome {
     Card(&'static str),
     /// A question the shell asks.
     Ask(Ask),
+    /// The screen this is, or its trail, changed: show it again.
+    Moved,
     /// Something the machine has to do.
     Do(Effect),
 }
@@ -49,12 +51,18 @@ pub enum Place {
 }
 
 /// A question the shell asks, with what it knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     /// The modem was asked for with Airplane Mode on: turn it off?
     ClearAirplane,
     /// Which capability set the USB-C port offers.
     UsbPower,
+    /// Move the M.2 modem to the other SIM card, named `to`, and restart it.
+    SimSwitch { to: &'static str },
+    /// Update a modified profile to `build`, losing its changes when `modified`.
+    ForceUpdate { build: u32, modified: bool },
+    /// Put back the build the last profile update kept.
+    Rollback { kept: u32 },
 }
 
 /// Something the machine has to do, for whoever asked.
@@ -86,6 +94,14 @@ pub enum Effect {
     Shutdown,
     /// Hand the panel to the flipctl2 prototype.
     Flipctl2,
+    /// The M.2 slot's radio off, or back on.
+    ModemRadio {
+        block: bool,
+    },
+    /// The profile update the open page offers.
+    ProfileUpdate,
+    /// The image update the open page offers.
+    ComponentUpdate,
 }
 
 impl Effect {
@@ -103,6 +119,9 @@ impl Effect {
             Effect::Reboot => Some("reboot".into()),
             Effect::Shutdown => Some("shutdown".into()),
             Effect::Flipctl2 => Some("flipctl2".into()),
+            Effect::ModemRadio { block } => Some(format!("modem radio blocked {block}")),
+            Effect::ProfileUpdate => Some("profile update".into()),
+            Effect::ComponentUpdate => Some("component update".into()),
             Effect::WifiAutojoin { name, .. } => Some(format!("wifi autojoin {name}")),
             Effect::Wifi(Write::Join { name, .. }) => Some(format!("wifi join {name}")),
             Effect::Wifi(Write::Disconnect(name)) => Some(format!("wifi disconnect {name}")),

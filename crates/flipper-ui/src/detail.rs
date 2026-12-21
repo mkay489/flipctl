@@ -10,12 +10,16 @@ use std::time::Duration;
 use crate::boot;
 use crate::component;
 use crate::job::{Job, Poll};
+use crate::key::{FlipperKey, KeyEvent};
 use crate::menu::Detail;
 use crate::profile_update::{self, Listing, Offer, Profile, Step};
+use crate::screen::{Ask, Effect, Outcome};
 use crate::source::Source;
 use crate::sysinfo::{self, Battery, Disk, Route, System};
+use crate::theme::{count, metric};
 use crate::update::{self, Image};
 use crate::watch::Watch;
+use std::time::Instant;
 
 /// One row of a detail screen. Kinds are documented on detail.slint's
 /// `DetailRow`, which this is copied into.
@@ -285,8 +289,9 @@ pub enum Live {
 /// kernel over to the installer's, so the screen that would show it is gone.
 /// `Booting` is as far as this ever gets, and seeing it stay is the symptom of
 /// a kexec that did not take.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum Applying {
+    #[default]
     No,
     /// Bytes fetched, and bytes expected when the server said.
     Fetching(u64, u64),
@@ -1131,6 +1136,21 @@ fn masked(mut m: crate::modem_manager::Modem) -> crate::modem_manager::Modem {
 }
 
 impl Live {
+    /// Which screen this is.
+    pub fn detail(&self) -> Detail {
+        match self {
+            Live::System(_) => Detail::System,
+            Live::Ethernet(_) => Detail::Ethernet,
+            Live::Routing(_) => Detail::Routing,
+            Live::Disk(_) => Detail::Disk,
+            Live::Battery(_) => Detail::Battery,
+            Live::Modem(_) => Detail::Modem,
+            Live::Update(_) => Detail::Update,
+            Live::Profile(_) => Detail::Profile,
+            Live::Revisions(_) => Detail::Revisions,
+        }
+    }
+
     /// The 5G Modem app for the modem in port `key`, on its main page.
     pub fn modem(key: String) -> Self {
         Live::Modem(ModemScreen {
@@ -2154,6 +2174,521 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
     out
 }
 
+/// What a detail screen is drawn on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Rows,
+    Ethernet,
+    /// The 5G Modem app's main page.
+    Modem,
+}
+
+/// What an open detail screen shows, when something on it changed.
+pub enum DetailView<'a> {
+    Ethernet {
+        links: Vec<EthLink>,
+        selected: i32,
+        /// The open card's dump, its height and where it is scrolled to.
+        rows: Vec<EthDetailRow>,
+        total: f32,
+        scroll: f32,
+    },
+    Modem(&'a ModemScreen),
+    Rows {
+        rows: Vec<DetailRow>,
+        /// The page's QR code text, while the code is showing.
+        qr: Option<Option<Vec<String>>>,
+        selected: i32,
+        asides: Vec<String>,
+        offset: i32,
+        buttons: [&'static str; 5],
+        at_start: bool,
+        at_end: bool,
+    },
+}
+
+/// The detail screen that is open, and where it is scrolled to.
+#[derive(Default)]
+pub struct Page {
+    /// The open detail screen and its poller, or None on a menu. Dropping this is
+    /// the equivalent of the prototype's `exit()`: the polling thread stops.
+    pub live: Option<Live>,
+    pub offset: i32,
+    /// Whether the detail page is showing as its QR code.
+    pub qr: bool,
+    /// System info while Software Revisions is open over it, with where it was
+    /// scrolled to. Kept rather than reopened, so its poller stays warm and Back
+    /// lands on the same line.
+    pub parked: Option<(Live, i32)>,
+    /// The Ethernet page's selected card, and its open dump.
+    pub eth_selected: i32,
+    pub eth_open: bool,
+    pub eth_scroll: f32,
+    pub eth_content_h: f32,
+    /// Set when a key moved the scroll, so the rows are rebuilt on the next frame
+    /// even though the poller has nothing new.
+    pub dirty: bool,
+    pub applying: Applying,
+    pub apply_job: Option<Job<update::Progress>>,
+}
+
+impl Page {
+    /// Open `live`, at its top.
+    pub fn open(&mut self, live: Live) {
+        self.live = Some(live);
+        self.parked = None;
+        self.offset = 0;
+        self.qr = false;
+        // Build the rows now rather than waiting for the poller: its first fetch
+        // can equal the value the watch started with, in which case it never
+        // reports dirty and the previous screen's rows would stay.
+        self.dirty = true;
+        self.applying = Applying::No;
+        self.apply_job = None;
+    }
+
+    /// Leave it. Dropping the screen stops its poller.
+    pub fn close(&mut self) {
+        self.live = None;
+        self.parked = None;
+        self.qr = false;
+        self.eth_open = false;
+        self.eth_scroll = 0.0;
+    }
+
+    /// What the open screen is drawn on.
+    pub fn face(&self) -> Option<Face> {
+        Some(match self.live.as_ref()? {
+            Live::Ethernet(_) => Face::Ethernet,
+            l if l.modem_main().is_some() => Face::Modem,
+            _ => Face::Rows,
+        })
+    }
+
+    /// The open screen's crumb, after the menus it was opened from.
+    pub fn leaf(&self) -> String {
+        match &self.live {
+            Some(Live::Modem(m)) if m.page != crate::modem::Page::Main => {
+                format!("{} > {}", Detail::Modem.title(), m.page.title())
+            }
+            Some(Live::Revisions(_)) if self.parked.is_some() => {
+                format!("{} > {}", Detail::System.title(), Detail::Revisions.title())
+            }
+            Some(live) => live.detail().title().into(),
+            None => String::new(),
+        }
+    }
+
+    /// The Ethernet page's keys. `None` on any other page.
+    pub fn ethernet_key(&mut self, event: KeyEvent) -> Option<Vec<Outcome>> {
+        let Some(Live::Ethernet(w)) = self.live.as_ref() else {
+            return None;
+        };
+        let ifaces = w.get();
+        let count = ifaces.len() as i32;
+        let mut out = Vec::new();
+        // The dump owns every key while it is open, and scrolls a row at a time
+        // rather than a pixel: landing between rows would clip the text at both
+        // ends of the viewport.
+        if self.eth_open {
+            let step = metric::ETH_MODAL_LINE_H as f32;
+            let max = (self.eth_content_h
+                - (metric::ETH_MODAL_H - 2 * metric::ETH_MODAL_PAD_Y) as f32)
+                .max(0.0);
+            match event.key {
+                FlipperKey::Down => self.eth_scroll = (self.eth_scroll + step).min(max),
+                FlipperKey::Up => self.eth_scroll = (self.eth_scroll - step).max(0.0),
+                FlipperKey::Escape | FlipperKey::Back => {
+                    self.eth_open = false;
+                    self.eth_scroll = 0.0;
+                }
+                _ => return Some(out),
+            }
+            self.dirty = true;
+            return Some(out);
+        }
+        match event.key {
+            FlipperKey::Down if count > 0 => {
+                self.eth_selected = (self.eth_selected + 1).rem_euclid(count);
+                self.dirty = true;
+            }
+            FlipperKey::Up if count > 0 => {
+                self.eth_selected = (self.eth_selected - 1).rem_euclid(count);
+                self.dirty = true;
+            }
+            // Only a connected card opens: a disconnected one has nothing to
+            // show, which is also why its chevron is suppressed.
+            FlipperKey::Ok | FlipperKey::Run => {
+                if ifaces.get(self.eth_selected as usize).is_some_and(|i| i.connected) {
+                    self.eth_open = true;
+                    self.eth_scroll = 0.0;
+                    self.dirty = true;
+                }
+            }
+            FlipperKey::Escape | FlipperKey::Back => {
+                out.push(Outcome::FlashSoft(FlipperKey::Escape, 0))
+            }
+            _ => {}
+        }
+        Some(out)
+    }
+
+    /// A detail screen's keys: the modem's main page, Update's unlock taps, and
+    /// the rows of any page. `None` with no screen open.
+    pub fn key(&mut self, event: KeyEvent) -> Option<Vec<Outcome>> {
+        let mut out = Vec::new();
+        // The 5G Modem app's main page: a cursor over its four items, Ok to open
+        // or throw the one it is on, and its own soft keys. Its pages are rows on
+        // the detail screen and take the keys below like any other.
+        if let Some(Live::Modem(m)) = self.live.as_mut().filter(|l| l.modem_main().is_some()) {
+            let count = m.items().len();
+            let buttons = m.buttons();
+            match event.key {
+                FlipperKey::Down if count > 0 => {
+                    m.selected = (m.selected + 1) % count;
+                    self.dirty = true;
+                }
+                FlipperKey::Up if count > 0 => {
+                    m.selected = (m.selected + count - 1) % count;
+                    self.dirty = true;
+                }
+                FlipperKey::Ok if count > 0 => out.push(Outcome::Flash(FlipperKey::Ok)),
+                FlipperKey::Escape | FlipperKey::Back => {
+                    out.push(Outcome::FlashSoft(FlipperKey::Escape, 0))
+                }
+                FlipperKey::View if !buttons[1].is_empty() => {
+                    out.push(Outcome::FlashSoft(FlipperKey::View, 1))
+                }
+                FlipperKey::Edit if !buttons[3].is_empty() => {
+                    out.push(Outcome::FlashSoft(FlipperKey::Edit, 3))
+                }
+                _ => {}
+            }
+            return Some(out);
+        }
+
+        // Five PTT taps on Reinstall add the build server's dev builds.
+        if let Some(Live::Update(u)) = self.live.as_mut().filter(|_| !self.qr) {
+            if event.key != FlipperKey::Ptt {
+                u.reset_taps();
+            } else if event.down && self.applying == Applying::No && u.ptt(Instant::now()) {
+                eprintln!("action         reinstall unlocked for build server builds");
+                self.dirty = true;
+            }
+        }
+        let open = self.live.as_ref()?;
+        // The code covers the page, so only the key that closes it does anything
+        // while it is up.
+        if self.qr {
+            if matches!(event.key, FlipperKey::Escape | FlipperKey::Back) {
+                out.push(Outcome::FlashSoft(FlipperKey::Escape, 0));
+            }
+            return Some(out);
+        }
+        let total = open.rows(&self.applying).len() as i32;
+        let max = (total - count::DETAIL_VISIBLE_ROWS).max(0);
+        if let Live::Profile(p) = open {
+            if event.key != FlipperKey::Ptt {
+                p.reset_taps();
+            } else if event.down && p.ptt(Instant::now()) {
+                eprintln!("action         profile update unlocked for --force");
+                self.dirty = true;
+            }
+        }
+        let buttons = open.buttons(&self.applying, self.offset);
+        match event.key {
+            FlipperKey::Down => {
+                self.offset = (self.offset + 1).min(max);
+                self.dirty = true;
+            }
+            FlipperKey::Up => {
+                self.offset = (self.offset - 1).max(0);
+                self.dirty = true;
+            }
+            // A page's action row, while it is on screen: the SIM switch.
+            FlipperKey::Ok if open.selected_row() >= 0 && self.offset <= open.selected_row() => {
+                out.push(Outcome::Flash(FlipperKey::Ok))
+            }
+            FlipperKey::Run | FlipperKey::Ok if !buttons[4].is_empty() => {
+                out.push(Outcome::FlashSoft(FlipperKey::Run, 4))
+            }
+            FlipperKey::Escape | FlipperKey::Back => {
+                out.push(Outcome::FlashSoft(FlipperKey::Escape, 0))
+            }
+            FlipperKey::View if !buttons[1].is_empty() => {
+                out.push(Outcome::FlashSoft(FlipperKey::View, 1))
+            }
+            FlipperKey::Edit if !buttons[3].is_empty() => {
+                out.push(Outcome::FlashSoft(FlipperKey::Edit, 3))
+            }
+            // An adjustable row, acted on here rather than after a flash: nothing
+            // is being opened, so the chevron blinks and the value moves at once,
+            // as the Wi-Fi page's toggle does. A detail screen has no cursor, so
+            // these reach the one row that takes them wherever they are pressed.
+            FlipperKey::Left | FlipperKey::Right => {
+                let forward = event.key == FlipperKey::Right;
+                if self.live.as_mut().is_some_and(|l| l.step_version(forward)) {
+                    out.push(Outcome::Chevron(if forward { 2 } else { 1 }));
+                    self.dirty = true;
+                }
+            }
+            _ => {}
+        }
+        Some(out)
+    }
+
+    /// A press on the modem's main page, once it has flashed.
+    pub fn modem_act(&mut self, key: FlipperKey) -> Vec<Outcome> {
+        use crate::modem::{Page, What};
+        let Some(Live::Modem(m)) = self.live.as_mut() else {
+            return Vec::new();
+        };
+        let items = m.items();
+        let what = items.get(m.selected).copied();
+        let next = match (key, what) {
+            (FlipperKey::Escape, _) => None,
+            (FlipperKey::Ok | FlipperKey::View, Some(What::Sim)) => Some(Page::Sim),
+            (FlipperKey::View, Some(What::Radio)) => Some(Page::Device),
+            (FlipperKey::Ok, Some(What::Signal)) => Some(Page::Signal),
+            (FlipperKey::Ok, Some(What::Network)) => Some(Page::Network),
+            // Only with a modem on screen, as buttons() shows it.
+            (FlipperKey::Edit, _) if !items.is_empty() => Some(Page::Config),
+            // The radio switch: the M.2 slot's rfkill line, where there is one.
+            // The screen follows from sysfs on the redraw.
+            (FlipperKey::Ok, Some(What::Radio)) if m.has_switch() => {
+                self.dirty = true;
+                return vec![Outcome::Do(Effect::ModemRadio {
+                    block: !crate::modem_manager::m2_blocked(),
+                })];
+            }
+            _ => Some(Page::Main),
+        };
+        match next {
+            None => {
+                self.close();
+                vec![Outcome::Back]
+            }
+            Some(Page::Main) => Vec::new(),
+            Some(page) => {
+                m.page = page;
+                self.offset = 0;
+                self.dirty = true;
+                eprintln!("modem          page {}", page.title());
+                vec![Outcome::Moved]
+            }
+        }
+    }
+
+    /// A press on a detail or Ethernet page, once it has flashed.
+    pub fn act(&mut self, key: FlipperKey) -> Vec<Outcome> {
+        let buttons = self.live.as_ref().map(|l| l.buttons(&self.applying, self.offset));
+        let button = |slot: usize| buttons.map_or("", |b| b[slot]);
+        match (key, &mut self.live) {
+            // Not while a profile update runs: it cannot be stopped, and the
+            // screen is the only place its progress is shown.
+            (FlipperKey::Escape, Some(Live::Profile(p))) if p.busy() => {}
+            (FlipperKey::Escape, _) if self.qr => {
+                self.qr = false;
+                self.dirty = true;
+            }
+            // The switch, the 5G Modem app's SIM page's first line: asks first,
+            // since the modem restarts and is gone for about a minute.
+            (FlipperKey::Ok, Some(Live::Modem(m)))
+                if m.page == crate::modem::Page::Sim && !m.switching() =>
+            {
+                if let Some(card) = m.card() {
+                    return vec![Outcome::Ask(Ask::SimSwitch { to: card.other().name() })];
+                }
+            }
+            // A page of the 5G Modem app goes back to its main page.
+            (FlipperKey::Escape, Some(Live::Modem(m))) if m.page != crate::modem::Page::Main => {
+                m.page = crate::modem::Page::Main;
+                self.dirty = true;
+                return vec![Outcome::Moved];
+            }
+            (FlipperKey::Escape, _) if self.parked.is_some() => {
+                if let Some((system, offset)) = self.parked.take() {
+                    self.live = Some(system);
+                    self.offset = offset;
+                }
+                self.dirty = true;
+                return vec![Outcome::Moved];
+            }
+            // Back to the menu that opened this screen.
+            (FlipperKey::Escape, _) => {
+                self.close();
+                return vec![Outcome::Back];
+            }
+            (FlipperKey::Edit, Some(Live::System(_) | Live::Revisions(_))) => {
+                self.qr = true;
+                self.dirty = true;
+            }
+            // Software Revisions, over System info, when there is a record to
+            // show: the key is blank otherwise. The record System info already
+            // read, rather than asking for it again on this thread.
+            (FlipperKey::View, Some(Live::System(w))) if !self.qr && button(1) == "Revisions" => {
+                let install = w.get().install;
+                if let Some(system) = self.live.take() {
+                    self.parked = Some((system, self.offset));
+                }
+                self.live = Some(Live::Revisions(install));
+                self.offset = 0;
+                self.dirty = true;
+                return vec![Outcome::Moved];
+            }
+            (FlipperKey::Run, Some(l @ (Live::System(_) | Live::Revisions(_)))) => {
+                if let Some((at, _)) = l.next_stop(self.offset) {
+                    self.offset = at;
+                    self.dirty = true;
+                }
+            }
+            // Update, or once one has finished, Reboot into it.
+            (FlipperKey::Run, Some(Live::Profile(p))) => {
+                if matches!(p.finished(), Some(Step::Done(_))) {
+                    eprintln!("action         reboot after profile update");
+                    return vec![Outcome::Do(Effect::Reboot)];
+                } else if p.forced() {
+                    if let Some(build) = p.chosen_number() {
+                        return vec![Outcome::Ask(Ask::ForceUpdate {
+                            build,
+                            modified: p.modified(),
+                        })];
+                    }
+                } else {
+                    return vec![Outcome::Do(Effect::ProfileUpdate)];
+                }
+            }
+            // Rollback deletes the newer build, so it asks first.
+            (FlipperKey::Edit, Some(Live::Profile(p))) if button(3) == "Rollback" => {
+                if let Some(kept) = p.kept() {
+                    return vec![Outcome::Ask(Ask::Rollback { kept })];
+                }
+            }
+            (FlipperKey::Run, Some(_)) => return vec![Outcome::Do(Effect::ComponentUpdate)],
+            // The channel, on the soft key its label sits over.
+            (FlipperKey::View, Some(l)) => {
+                if l.step_channel() {
+                    self.dirty = true;
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Start the profile update the page offers, once the shell allows it.
+    pub fn start_profile_update(&mut self) {
+        if let Some(Live::Profile(p)) = self.live.as_ref() {
+            if p.start_update() {
+                eprintln!("action         profile update starting");
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Start the image update the page offers, once the shell allows it.
+    pub fn start_component_update(&mut self) {
+        if let Some(job) = self.live.as_ref().and_then(|l| l.start_update()) {
+            self.applying = Applying::Fetching(0, 0);
+            self.apply_job = Some(job);
+            eprintln!("action         update starting");
+        }
+    }
+
+    /// What changed on the open screen since the last frame, if anything.
+    pub fn frame(&mut self, commit: &str) -> Option<DetailView<'_>> {
+        match self.live.as_ref()? {
+            Live::Ethernet(w) => {
+                if !(w.take_dirty() || self.dirty) {
+                    return None;
+                }
+                self.dirty = false;
+                let ifaces = w.get();
+                self.eth_selected = self.eth_selected.clamp(0, (ifaces.len() as i32 - 1).max(0));
+                // The dump reads the page's own poll, so it stays live while open.
+                let (rows, total) = match ifaces.get(self.eth_selected as usize) {
+                    Some(iface) if self.eth_open => eth_detail(iface),
+                    _ => (Vec::new(), 0.0),
+                };
+                self.eth_content_h = total;
+                Some(DetailView::Ethernet {
+                    links: eth_links(&ifaces),
+                    selected: self.eth_selected,
+                    rows,
+                    total,
+                    scroll: self.eth_scroll,
+                })
+            }
+            l if l.modem_main().is_some() => {
+                if !(l.modem_main().unwrap().take_dirty() || self.dirty) {
+                    return None;
+                }
+                self.dirty = false;
+                self.live.as_ref().and_then(Live::modem_main).map(DetailView::Modem)
+            }
+            open => {
+                if !(open.take_dirty() || self.dirty) {
+                    return None;
+                }
+                self.dirty = false;
+                let rows = open.rows(&self.applying);
+                let max = (rows.len() as i32 - count::DETAIL_VISIBLE_ROWS).max(0);
+                self.offset = self.offset.clamp(0, max);
+                let (at_start, at_end) = open.chevron_ends();
+                Some(DetailView::Rows {
+                    qr: self.qr.then(|| open.qr_lines(commit)),
+                    selected: open.selected_row(),
+                    asides: open.asides(),
+                    offset: self.offset,
+                    buttons: if self.qr {
+                        ["", "", "", "", ""]
+                    } else {
+                        open.buttons(&self.applying, self.offset)
+                    },
+                    rows,
+                    at_start,
+                    at_end,
+                })
+            }
+        }
+    }
+
+    /// An update's progress: every report the fetch thread has made since the
+    /// last frame, so a download that outruns the panel shows its newest number
+    /// rather than working through a queue one frame at a time.
+    pub fn tick(&mut self) {
+        let Some(job) = self.apply_job.as_ref() else { return };
+        loop {
+            match job.poll() {
+                Poll::Ready(update::Progress::Fetching(so_far, total)) => {
+                    self.applying = Applying::Fetching(so_far, total);
+                    self.dirty = true;
+                }
+                // On disk. What follows is the kexec, which does not return.
+                Poll::Ready(update::Progress::Ready(path)) => {
+                    eprintln!("action         update fetched to {}", path.display());
+                    self.applying = Applying::Booting;
+                    self.dirty = true;
+                }
+                Poll::Ready(update::Progress::Failed(e)) => {
+                    eprintln!("action         update failed: {e}");
+                    self.applying = Applying::Failed(e);
+                    self.apply_job = None;
+                    self.dirty = true;
+                    break;
+                }
+                Poll::Pending => break,
+                // The thread is gone. On a real update this is the kexec having
+                // happened, and nothing after it runs.
+                Poll::Lost => {
+                    self.apply_job = None;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2243,5 +2778,76 @@ mod tests {
         assert_eq!(many[0].0.kind, 6);
         assert!(!many[0].1.is_empty());
         assert!(many[1..].iter().all(|(r, aside)| r.kind == 8 && aside.is_empty()));
+    }
+
+    fn press(key: FlipperKey) -> KeyEvent {
+        KeyEvent { key, down: true }
+    }
+
+    fn system() -> Live {
+        let fixed = System::default();
+        Live::System(Watch::spawn(
+            "watch-system",
+            Duration::from_secs(60),
+            fixed.clone(),
+            move || fixed.clone(),
+        ))
+    }
+
+    fn revisions() -> Page {
+        let mut page = Page::default();
+        page.open(Live::Revisions(sysinfo::Install::default()));
+        page
+    }
+
+    #[test]
+    fn nothing_open_takes_no_key() {
+        let mut page = Page::default();
+        assert!(page.key(press(FlipperKey::Down)).is_none());
+        assert!(page.ethernet_key(press(FlipperKey::Down)).is_none());
+        assert_eq!(page.face(), None);
+    }
+
+    #[test]
+    fn back_flashes_then_leaves_for_the_menu() {
+        let mut page = revisions();
+        assert_eq!(page.face(), Some(Face::Rows));
+        assert_eq!(
+            page.key(press(FlipperKey::Back)),
+            Some(vec![Outcome::FlashSoft(FlipperKey::Escape, 0)])
+        );
+        assert_eq!(page.act(FlipperKey::Escape), vec![Outcome::Back]);
+        assert!(page.live.is_none());
+    }
+
+    #[test]
+    fn the_qr_code_takes_every_key_but_back() {
+        let mut page = revisions();
+        assert!(page.act(FlipperKey::Edit).is_empty());
+        assert!(page.qr);
+        let offset = page.offset;
+        assert_eq!(page.key(press(FlipperKey::Down)), Some(vec![]));
+        assert_eq!(page.offset, offset);
+        assert!(page.act(FlipperKey::Escape).is_empty());
+        assert!(!page.qr && page.live.is_some());
+    }
+
+    #[test]
+    fn revisions_go_back_to_system_info_where_it_was() {
+        let mut page = revisions();
+        page.parked = Some((system(), 3));
+        assert_eq!(page.leaf(), "System Info > Software Revisions");
+        assert_eq!(page.act(FlipperKey::Escape), vec![Outcome::Moved]);
+        assert!(matches!(page.live, Some(Live::System(_))));
+        assert_eq!((page.offset, page.leaf().as_str()), (3, "System Info"));
+    }
+
+    #[test]
+    fn a_frame_comes_once_per_change() {
+        let mut page = revisions();
+        assert!(matches!(page.frame("abc"), Some(DetailView::Rows { qr: None, .. })));
+        assert!(page.frame("abc").is_none());
+        page.act(FlipperKey::Edit);
+        assert!(matches!(page.frame("abc"), Some(DetailView::Rows { qr: Some(Some(_)), .. })));
     }
 }

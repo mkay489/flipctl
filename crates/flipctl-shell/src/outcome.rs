@@ -59,6 +59,7 @@ impl Shell {
                 self.deck.recents.open(title, flipper_ui::switcher::Kind::Screen)
             }
             Outcome::Ask(ask) => self.ask(ask),
+            Outcome::Moved => self.show_detail(),
             Outcome::Do(effect) => self.perform(effect),
         }
     }
@@ -74,6 +75,9 @@ impl Shell {
             Effect::AnimReset => eprintln!("action         led animation defaults"),
             // Held for the session when it may not be saved.
             Effect::DebugMode(on) => return self.set_debug(*on),
+            // Done whether or not the switch may be thrown, so a test sees what
+            // would follow it.
+            Effect::ModemRadio { block } => return self.modem_radio(*block),
             _ => {}
         }
         if let Some(what) = effect.what() {
@@ -94,7 +98,9 @@ impl Shell {
                     );
                 }
             }
-            Effect::DebugMode(_) => {}
+            Effect::DebugMode(_) | Effect::ModemRadio { .. } => {}
+            Effect::ProfileUpdate => self.detail_page.start_profile_update(),
+            Effect::ComponentUpdate => self.detail_page.start_component_update(),
             Effect::Led { group, value } => flipper_ui::leds::set(group, value),
             Effect::AnimStep { param, up } => {
                 flipper_ui::net_leds::step(param, up);

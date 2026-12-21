@@ -343,11 +343,7 @@ impl crate::panel::Shell {
     /// our own screens, and an app does it with `POST /home` for an Esc it leaves.
     pub(crate) fn go_home(&mut self) {
         self.close_boot();
-        self.detail_page.live = None;
-        self.detail_page.parked = None;
-        self.detail_page.qr = false;
-        self.detail_page.eth_open = false;
-        self.detail_page.eth_scroll = 0.0;
+        self.detail_page.close();
         self.wifi_page.close();
         self.app_list.path.clear();
         self.app_list.selected = 0;
