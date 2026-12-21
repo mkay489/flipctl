@@ -14,6 +14,8 @@ use crate::switcher::grey_image;
 #[cfg(feature = "device")]
 use crate::wifi;
 #[cfg(feature = "device")]
+use flipper_ui::source::Source;
+#[cfg(feature = "device")]
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;

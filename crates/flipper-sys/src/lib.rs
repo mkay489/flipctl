@@ -25,6 +25,7 @@ pub mod route_watch;
 pub mod rundir;
 pub mod settings;
 pub mod simsel;
+pub mod source;
 pub mod status;
 pub mod sysinfo;
 pub mod system;

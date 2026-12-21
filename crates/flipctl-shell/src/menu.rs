@@ -17,6 +17,8 @@ use crate::wifi;
 use flipper_ui::leds::Group;
 use flipper_ui::net_leds::Param;
 #[cfg(feature = "device")]
+use flipper_ui::source::Source;
+#[cfg(feature = "device")]
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;

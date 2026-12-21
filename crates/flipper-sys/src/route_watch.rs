@@ -15,7 +15,8 @@
 //! Better than the poll on both counts: nothing at all while the table is still,
 //! and the page updates the moment it is not, rather than up to a second later.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::source::{Flag, Source};
+use std::os::fd::RawFd;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -34,7 +35,7 @@ const RTMGRP_IPV6_ROUTE: u32 = 0x400;
 /// Dropping it ends the thread, which is what closing the page does.
 pub struct RouteWatch {
     state: Arc<Mutex<Vec<Route>>>,
-    dirty: Arc<AtomicBool>,
+    dirty: Arc<Flag>,
     /// Both of these are None when the subscription could not be set up. The page
     /// then has the one read it opened with and does not follow, which is worse
     /// than the poll it replaced but better than no page.
@@ -50,7 +51,7 @@ impl RouteWatch {
     /// until something changed, which on a settled machine is never.
     pub fn spawn() -> Self {
         let state = Arc::new(Mutex::new(routes()));
-        let dirty = Arc::new(AtomicBool::new(false));
+        let dirty = Arc::new(Flag::new());
         // No eventfd means no way to end a blocking wait, so there is no thread to
         // start: a thread that cannot be stopped outlives the page it belongs to.
         let (waiter, stopper) = match Stop::new() {
@@ -97,7 +98,7 @@ impl RouteWatch {
                     let mut cur = s.lock().unwrap_or_else(|e| e.into_inner());
                     if *cur != fresh {
                         *cur = fresh;
-                        d.store(true, Ordering::Relaxed);
+                        d.raise();
                     }
                 }
             })
@@ -109,10 +110,15 @@ impl RouteWatch {
     pub fn get(&self) -> Vec<Route> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+}
 
-    /// True once per change, so the caller repaints only when something moved.
-    pub fn take_dirty(&self) -> bool {
-        self.dirty.swap(false, Ordering::Relaxed)
+impl Source for RouteWatch {
+    fn fd(&self) -> Option<RawFd> {
+        self.dirty.fd()
+    }
+
+    fn take_dirty(&self) -> bool {
+        self.dirty.take_dirty()
     }
 }
 

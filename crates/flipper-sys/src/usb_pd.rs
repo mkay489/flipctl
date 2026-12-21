@@ -12,8 +12,9 @@
 //! Flipper to the source role and back in to the sink role, so it holds only while
 //! the partner stays plugged in: the next one starts out charging the Flipper.
 
+use crate::source::{Flag, Source};
+use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -406,7 +407,7 @@ fn concerns_port(message: &[u8]) -> bool {
 /// Lives as long as the program: a device plugged in is news whatever is on the
 /// panel. Dropping it ends the thread.
 pub struct Watch {
-    dirty: Arc<AtomicBool>,
+    dirty: Arc<Flag>,
     stopper: Option<Stopper>,
     thread: Option<thread::JoinHandle<()>>,
 }
@@ -414,11 +415,11 @@ pub struct Watch {
 impl Watch {
     /// A watch that hears nothing.
     pub fn inert() -> Self {
-        Self { dirty: Arc::new(AtomicBool::new(false)), stopper: None, thread: None }
+        Self { dirty: Arc::new(Flag::new()), stopper: None, thread: None }
     }
 
     pub fn spawn() -> Self {
-        let dirty = Arc::new(AtomicBool::new(false));
+        let dirty = Arc::new(Flag::new());
         let none = |dirty| Self { dirty, stopper: None, thread: None };
         let (waiter, stopper) = match Stop::new() {
             Ok(stop) => stop.split(),
@@ -446,17 +447,23 @@ impl Watch {
                     }
                     let Ok(got) = socket.recv(&mut buf) else { return };
                     if concerns_port(&buf[..got]) {
-                        raised.store(true, Ordering::Relaxed);
+                        raised.raise();
                     }
                 }
             })
             .ok();
         Self { dirty, stopper: Some(stopper), thread }
     }
+}
 
-    /// True once per burst of events.
-    pub fn take_dirty(&self) -> bool {
-        self.dirty.swap(false, Ordering::Relaxed)
+/// True once per burst of events.
+impl Source for Watch {
+    fn fd(&self) -> Option<RawFd> {
+        self.dirty.fd()
+    }
+
+    fn take_dirty(&self) -> bool {
+        self.dirty.take_dirty()
     }
 }
 

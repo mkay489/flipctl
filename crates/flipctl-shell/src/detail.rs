@@ -24,6 +24,7 @@ use flipper_ui::boot;
 use flipper_ui::component;
 use flipper_ui::job::{Job, Poll};
 use flipper_ui::profile_update::{self, Listing, Offer, Profile, Step};
+use flipper_ui::source::Source;
 use flipper_ui::sysinfo::{self, Battery, Disk, Route, System};
 use flipper_ui::ui::DetailRow;
 use flipper_ui::update::{self, Image};

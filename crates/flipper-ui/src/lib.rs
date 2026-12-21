@@ -46,8 +46,8 @@ pub use flipper_host::{sway, wl, wl_sink};
 pub use flipper_sys::haptic;
 pub use flipper_sys::{
     battery, boot, charging, cmd, component, fetch, job, json, leds, modem_manager, net, net_leds,
-    netlink, nl80211, profile_update, route_watch, rundir, settings, simsel, status, sysinfo,
-    system, update, usb_pd, wake, watch,
+    netlink, nl80211, profile_update, route_watch, rundir, settings, simsel, source, status,
+    sysinfo, system, update, usb_pd, wake, watch,
 };
 
 // The pixels, fonts, keys, theme and panel live in flipper-gfx, and are here
