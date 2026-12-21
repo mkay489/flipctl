@@ -106,6 +106,12 @@ it. `crates/flipper-vmodel/src/wifi_page.rs`, `ui/wifi.slint` and
 `crates/flipctl-shell/src/wifi.rs` are the fullest worked example; `boot.slint` plus
 `crates/flipper-vmodel/src/boot_menu.rs` is the other.
 
+**A view model reads and writes nothing.** It asks: a screen returns
+`Outcome::Fetch` and the shell runs the read and hands the answer back (`feed`,
+`catalogue`); the boot menu queues `Request`s that `flipper-boot`'s `Runner` runs for
+both flipctl and the boot menu image. Pure helpers and data types from `flipper-sys`
+are fine; a `Job`, a file or a command in `flipper-vmodel` is the mistake.
+
 **Geometry and measurement in Rust, drawing in Slint.** This is the line that
 matters. Slint cannot measure across a model, cannot accumulate a running total in
 a loop, and cannot be built by a test without a window. So a screen's rows and

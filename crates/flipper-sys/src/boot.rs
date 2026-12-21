@@ -417,6 +417,7 @@ pub fn stores() -> Vec<Store> {
 }
 
 /// Everything the boot menu reads: the profiles, and which of their entries boots.
+#[derive(Clone, Debug, Default)]
 pub struct Listing {
     /// Profiles in the order `list-profiles` reports them, each carrying its own
     /// entries in boot order. A profile whose every kernel is hidden keeps its place

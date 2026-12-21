@@ -356,13 +356,14 @@ impl crate::panel::Shell {
         if !self.effects.allow("boot menu") {
             return;
         }
-        let menu = flipper_vmodel::boot_menu::BootMenu::open(
+        let menu = flipper_boot::open(
             flipper_ui::theme::count::BOOT_VISIBLE_ROWS,
             flipper_vmodel::boot_menu::AutoStart::Off,
             kernels,
         );
         apply_boot(&self.screen, &menu);
         self.boot_screen.menu = Some(menu);
+        self.boot_screen.runner = flipper_boot::Runner::new();
         self.screen.set_breadcrumb("".into());
         self.router.show(&self.screen, Screen::Boot);
         eprintln!("screen         boot menu");

@@ -201,6 +201,8 @@ impl Home {
 /// where Back goes.
 pub(crate) struct BootScreen {
     pub(crate) menu: Option<flipper_vmodel::boot_menu::BootMenu>,
+    /// What does the reading and writing the menu asks for.
+    pub(crate) runner: flipper_boot::Runner,
     /// Whether what the menu has committed to -- a boot, or the reboot a factory
     /// reset of the running profile ends with -- has been acknowledged with the motor.
     pub(crate) buzzed: bool,
@@ -209,18 +211,10 @@ pub(crate) struct BootScreen {
 #[cfg(feature = "device")]
 impl crate::panel::Shell {
     /// Closing the boot menu discards whatever it armed.
-    ///
-    /// An arm is a whole kernel and initrd loaded into the kexec staging area, ready
-    /// for a boot that is now not happening, and the kernel holds one image at a
-    /// time. Leaving it there costs that memory until something boots or arms again.
     pub(crate) fn close_boot(&mut self) {
         if let Some(menu) = self.boot_screen.menu.take() {
             if menu.holds_an_arm() && self.effects.allow("boot disarm") {
-                flipper_sys::boot::disarm();
-                // The same sink as everything else the boot menu says, which is
-                // /dev/kmsg: the initramfs menu has no journal, and a story told
-                // half in dmesg and half in the journal is one nobody finds.
-                flipper_ui::logline!("boot menu      closed, disarming");
+                self.boot_screen.runner.leave(&menu);
             }
         }
     }
@@ -230,7 +224,7 @@ impl crate::panel::Shell {
     pub(crate) fn boot_tick(&mut self) {
         if self.router.at() == Screen::Boot {
             if let Some(menu) = self.boot_screen.menu.as_mut() {
-                if menu.tick() {
+                if self.boot_screen.runner.pump(menu) {
                     apply_boot(&self.screen, menu);
                 }
                 // The same acknowledgement the standalone menu gives, because it

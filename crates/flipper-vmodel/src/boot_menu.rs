@@ -10,26 +10,17 @@
 //!
 //! Nothing here mentions Slint. `view()` returns plain data, which each binary maps
 //! onto its own compiled components.
+//!
+//! Nor does anything here read or write the system. What the menu needs done is a
+//! `Request`, taken by `take_requests`, and what comes of it is handed back through
+//! `answer`; flipper-boot's runner is what does both for either program.
 
-use flipper_sys::job::{Job, Poll};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use flipper_gfx::key::{FlipperKey, KeyEvent};
 use flipper_gfx::theme::{metric::SPIN_FRAMES, timing::SPIN_FRAME_MS};
 use flipper_sys::boot::{self, Kernels, Listing, Profile, Space};
-
-/// How often the partition table is compared against the one the list was read from.
-const PARTS_POLL: Duration = Duration::from_millis(500);
-
-/// How long a boot waits for an arm of the same entry that is still loading, before
-/// going ahead without it.
-///
-/// Room for the slow case: a kernel without the page table fix below takes 2.8s on this
-/// board against 0.7s with it, and the rest is for a machine under load. A boot never waits for a load of
-/// some other entry, which cursor-following makes the common case: the tool retries the
-/// kexec syscall itself, so the lock is waited out where the waiting belongs.
-const ARM_WAIT: Duration = Duration::from_secs(6);
 
 /// How quickly an arm has to come back for the menu to treat loading as cheap.
 ///
@@ -73,9 +64,67 @@ const ARM_SETTLE: Duration = Duration::from_millis(400);
 /// it, and it is the boot menu's behaviour rather than its geometry.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// An action to run on a thread. The bool it answers with is "and now the device has
-/// to reboot", which only a factory reset says yes to.
-type Work = Box<dyn FnOnce() -> Result<bool, String> + Send>;
+/// Something the menu needs done to the system.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    /// Read the profiles. Answered by `Answer::Listing`; a second one replaces the first.
+    Listing(Kernels),
+    /// Load this profile's image ahead of its boot. Answered by `Answer::Armed`.
+    Arm(Profile),
+    /// Throw away whatever is loaded, and any load still in flight.
+    Disarm,
+    /// Measure a profile, by drive and name. Answered by `Answer::Space`.
+    Space { dev: String, name: String },
+    /// One of the actions a Busy popup waits for. Answered by `Answer::Done`.
+    Act(Action),
+    /// Boot this profile. `wait_arm` hands over the load in flight for the same entry,
+    /// to be waited for rather than done twice. Answered by `Answer::Booted`.
+    Boot { profile: Profile, wait_arm: bool },
+    /// Reboot, which only a factory reset of the running profile asks for. Answered by
+    /// `Answer::RebootRefused` if it is.
+    Reboot,
+}
+
+/// The actions that change a profile, each run while a Busy popup says so.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Save(Box<Save>),
+    Rename { dev: String, from: String, to: String },
+    AutoStart(Profile),
+    Clone { profile: Profile, dest: String },
+    Delete(Profile),
+    FactoryReset(Profile),
+}
+
+/// What Config's spinners changed, each None where it did not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Save {
+    pub profile: Profile,
+    pub video: Option<usize>,
+    pub gpio: Option<Vec<bool>>,
+    pub ram: Option<usize>,
+    pub swap: Option<usize>,
+    pub entry: Option<boot::Entry>,
+}
+
+/// What came of a `Request`.
+#[derive(Clone, Debug)]
+pub enum Answer {
+    Listing(Listing),
+    /// Whether the kernel now holds an image, or why the load failed.
+    Armed(Result<bool, String>),
+    Space {
+        dev: String,
+        name: String,
+        space: Option<Space>,
+    },
+    /// An action finished. The bool is "and now the device has to reboot", which only a
+    /// factory reset says yes to.
+    Done(Result<bool, String>),
+    /// The boot came back: refused, or a dry run (true). Handing over says nothing.
+    Booted(Result<bool, String>),
+    RebootRefused(String),
+}
 
 /// Which popup is open, and what it is doing.
 ///
@@ -93,10 +142,10 @@ enum Popup {
     Edit,
     /// Waiting for a yes on the action at this index.
     Confirm(usize),
-    /// An action is running; the string is what to call it while it does. No
-    /// receiver means there is nothing left to wait for: the device is on its way
-    /// down, so the message stays up until it goes.
-    Busy(String, Option<Job<Result<bool, String>>>),
+    /// An action is running; the string is what to call it while it does. While the
+    /// device is on its way down there is nothing left to wait for, so the message
+    /// stays up, without a spinner, until it goes.
+    Busy(String),
     /// Finished: what to say. The message is the tool's own words either way.
     Said(String),
 }
@@ -383,12 +432,6 @@ const GAP: i32 = 4;
 /// The auto-start heart, as boot.slint draws it.
 const HEART_W: i32 = 7;
 
-/// The kernel's view of what block devices exist, as the cheapest thing that changes when
-/// one arrives: a few hundred bytes, read straight from procfs.
-fn partitions() -> String {
-    std::fs::read_to_string("/proc/partitions").unwrap_or_default()
-}
-
 /// Which image, for telling one from another: the filesystem it is on and the entry that
 /// names it. Two profiles of the same name on two drives boot different kernels, so the
 /// device is half of the answer.
@@ -440,7 +483,12 @@ pub struct BootMenu {
     profiles: Vec<Profile>,
     /// Which profile boots when nobody presses anything, as `boot::listing` decides.
     first: Option<usize>,
-    pending: Option<Job<Listing>>,
+    /// Whether a list has been asked for and not answered.
+    pending: bool,
+    /// What the menu has asked for since the runner last looked.
+    requests: Vec<Request>,
+    /// The kernel this machine is running, for the row that is up.
+    running: String,
     /// Which kernels have rows, as the caller was told on its command line.
     kernels: Kernels,
     selected: i32,
@@ -448,11 +496,10 @@ pub struct BootMenu {
     started: Option<Instant>,
     cancelled: bool,
     auto_start: AutoStart,
-    booting: Option<(String, Job<Result<bool, String>>)>,
+    /// The label of the profile being booted, while it is.
+    booting: Option<String>,
     /// An arm in flight: an image being loaded ahead of the boot that would ask for it.
-    /// Carries nothing but its finish, since what was loaded is recorded by the tool and
-    /// checked there.
-    arming: Option<Job<Result<bool, String>>>,
+    arming: bool,
     /// Which image that load is for, so a boot knows whether it is worth waiting for.
     arming_for: Option<Aim>,
     /// When it started, so the first one can be timed.
@@ -473,15 +520,6 @@ pub struct BootMenu {
     cheap: Option<bool>,
     /// When the cursor last moved, for the settle before the row under it is loaded.
     moved_at: Instant,
-    /// What the kernel's partition table looked like when the list was last read, and
-    /// when it was last compared, so a drive that arrives late is noticed.
-    parts: String,
-    parts_polled: Instant,
-    /// The table changed at the last look, so the next one decides whether it has settled.
-    /// Devices arrive in pieces -- the disk, then its partitions, and a USB drive later
-    /// still -- and a list read costs a mount and a subvolume walk per filesystem, so it
-    /// is worth waiting one more look rather than paying that three times per insertion.
-    parts_settling: bool,
     /// The profile the cursor was on across a re-read nobody asked for, so it lands
     /// back on it rather than wherever the new list happens to put that row.
     keep: Option<(String, String)>,
@@ -504,7 +542,6 @@ pub struct BootMenu {
     /// entry applies. One flag per row of `boot::GPIO_HEADER`.
     gpio_pick: Option<Vec<bool>>,
     space: Option<Space>,
-    space_job: Option<Job<Option<Space>>>,
     space_done: bool,
     /// Sizes already measured, by drive and profile: the same profile name exists on
     /// more than one drive and they are different sizes. Kept because the measurement
@@ -512,11 +549,11 @@ pub struct BootMenu {
     /// size, so a second look at one costs nothing. Only answers are kept; a failed
     /// measurement is asked again.
     measured: HashMap<(String, String), Space>,
-    /// What the running measurement will be filed under.
+    /// The measurement View is waiting for, by drive and profile.
     space_key: Option<(String, String)>,
-    /// A reboot this menu asked for, holding the answer only a refused one gives.
-    /// While it is here the machine is on its way down and the popup says so.
-    rebooting: Option<Job<String>>,
+    /// A reboot this menu asked for. While it is set the machine is on its way down and
+    /// the popup says so; only a refusal clears it.
+    rebooting: bool,
     /// Where the spinners count their frames from.
     spin_at: Instant,
     /// How many rows the list can show at once, from the caller's own metrics.
@@ -524,29 +561,29 @@ pub struct BootMenu {
 }
 
 impl BootMenu {
-    /// Open the menu: the read starts now, on a thread, because listing the profiles
-    /// walks every subvolume on every filesystem and the screen has to appear first.
-    pub fn open(visible: i32, auto_start: AutoStart, kernels: Kernels) -> Self {
+    /// Open the menu, asking for the list: the screen appears first and the list lands
+    /// when it is read, because listing the profiles walks every subvolume on every
+    /// filesystem. `running` is the release of the kernel this machine is running.
+    pub fn open(visible: i32, auto_start: AutoStart, kernels: Kernels, running: &str) -> Self {
         Self {
             profiles: Vec::new(),
             first: None,
-            pending: Some(Job::once("boot-listing", move || boot::listing(kernels))),
+            pending: true,
+            requests: vec![Request::Listing(kernels)],
+            running: running.to_string(),
             kernels,
             selected: 0,
             started: None,
             cancelled: false,
             auto_start,
             booting: None,
-            arming: None,
+            arming: false,
             arming_for: None,
             arm_started: None,
             asked: None,
             holding: false,
             cheap: None,
             moved_at: Instant::now(),
-            parts: partitions(),
-            parts_polled: Instant::now(),
-            parts_settling: false,
             keep: None,
             popup: None,
             popup_index: 0,
@@ -556,11 +593,10 @@ impl BootMenu {
             swap_pick: None,
             gpio_pick: None,
             space: None,
-            space_job: None,
             space_done: false,
             measured: HashMap::new(),
             space_key: None,
-            rebooting: None,
+            rebooting: false,
             spin_at: Instant::now(),
             visible: visible.max(1),
         }
@@ -607,7 +643,7 @@ impl BootMenu {
     /// countdown then loads again. That is the trade: 0.16s to the boot nobody is
     /// watching, so the boot somebody is waiting on has none.
     fn arm_cursor(&mut self) {
-        if self.arming.is_some() || self.popup.is_some() || self.booting.is_some() {
+        if self.arming || self.popup.is_some() || self.booting.is_some() {
             return;
         }
         let Some(next) = self.selected_profile().and_then(aim) else {
@@ -632,26 +668,26 @@ impl BootMenu {
         let Some(next) = aim(p) else {
             return;
         };
-        if self.arming.is_some() || self.asked.as_ref() == Some(&next) {
+        if self.arming || self.asked.as_ref() == Some(&next) {
             return;
         }
-        let loading = p.clone();
-        self.arming = Some(Job::once("boot-arm", move || boot::arm(&loading)));
+        self.requests.push(Request::Arm(p.clone()));
+        self.arming = true;
         self.arming_for = Some(next.clone());
         self.arm_started = Some(Instant::now());
         self.asked = Some(next);
     }
 
-    /// Throw away whatever is loaded, and let the next tick load what is wanted now.
+    /// Throw away whatever is loaded, and let the next `tick` load what is wanted now.
     ///
     /// Detached, like the disarm on the way out: the panel must not stop for it, and
     /// the tool waits out a load that is still in flight before discarding what lands.
     fn discard_arm(&mut self) {
-        if self.holding || self.arming.is_some() {
+        if self.holding || self.arming {
             flipper_log::logline!("boot menu      something changed, discarding the loaded image");
-            boot::disarm();
+            self.requests.push(Request::Disarm);
         }
-        self.arming = None;
+        self.arming = false;
         self.arming_for = None;
         self.arm_started = None;
         self.asked = None;
@@ -664,7 +700,7 @@ impl BootMenu {
     /// image a handover is about to use is not one to throw away. An arm still
     /// loading counts, since the tool waits for it and discards what lands.
     pub fn holds_an_arm(&self) -> bool {
-        (self.holding || self.arming.is_some()) && self.booting.is_none()
+        (self.holding || self.arming) && self.booting.is_none()
     }
 
     /// Read the drives again because one appeared, without moving anything the user is
@@ -680,14 +716,23 @@ impl BootMenu {
     /// the countdown keeps whatever time it had left, and a popup or a boot already under
     /// way defers this rather than being interrupted. The list itself changes, which is the
     /// whole point, and a row appearing above the cursor is what the restore is for.
-    fn drives_changed(&mut self) {
-        if self.popup.is_some() || self.booting.is_some() || self.pending.is_some() {
+    pub fn drives_changed(&mut self) {
+        if self.popup.is_some() || self.booting.is_some() || self.pending {
             return;
         }
         flipper_log::logline!("boot menu      the drives changed, reading them again");
         self.keep = self.selected_profile().map(|p| (p.name.clone(), p.dev.clone()));
-        let again = Self::open(self.visible, self.auto_start, self.kernels);
-        self.pending = again.pending;
+        self.ask_listing();
+    }
+
+    fn ask_listing(&mut self) {
+        self.pending = true;
+        self.requests.push(Request::Listing(self.kernels));
+    }
+
+    /// What the menu has asked for since the last call, oldest first.
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.requests)
     }
 
     /// Read the drives again, from nothing: the list, the marker and the cursor.
@@ -702,10 +747,9 @@ impl BootMenu {
     /// place; where it names the same one, there is nothing to do.
     pub fn reread(&mut self) {
         flipper_log::logline!("boot menu      reading the drives again");
-        let again = Self::open(self.visible, self.auto_start, self.kernels);
         self.profiles = Vec::new();
         self.first = None;
-        self.pending = again.pending;
+        self.ask_listing();
         self.selected = 0;
         self.popup_index = 0;
     }
@@ -741,9 +785,7 @@ impl BootMenu {
     /// its Busy popup and no boot or reboot under way. A popup that only shows or
     /// asks something is left with the menu.
     pub fn can_leave(&self) -> bool {
-        !matches!(self.popup, Some(Popup::Busy(..)))
-            && self.booting.is_none()
-            && self.rebooting.is_none()
+        !matches!(self.popup, Some(Popup::Busy(..))) && self.booting.is_none() && !self.rebooting
     }
 
     /// A key. Every one of them stops the countdown first: a person pressing buttons
@@ -829,9 +871,7 @@ impl BootMenu {
                         Some("Auto Start") if profile.as_ref().is_some_and(Profile::failed) => {
                             self.popup = Some(Popup::Said(AUTO_START_FAILED.into()))
                         }
-                        Some("Auto Start") => {
-                            self.popup = self.start_action("Auto Start", &profile)
-                        }
+                        Some("Auto Start") => self.start_action("Auto Start", &profile),
                         // Rename asks for the name first. The popup stays as it was,
                         // so backing out of the keyboard returns to the same list of
                         // actions.
@@ -853,14 +893,14 @@ impl BootMenu {
             Popup::Confirm(at) => match key {
                 FlipperKey::Ok | FlipperKey::Run => {
                     let action = actions.get(at).copied().unwrap_or("");
-                    self.popup = self.start_action(action, &profile);
+                    self.start_action(action, &profile);
                 }
                 // Anything else is a no, and returns to the list.
                 _ => self.popup = Some(Popup::Edit),
             },
             // Not interruptible: stopping a create-profile halfway would leave a
             // half-made subvolume.
-            Popup::Busy(what, rx) => self.popup = Some(Popup::Busy(what, rx)),
+            Popup::Busy(what) => self.popup = Some(Popup::Busy(what)),
             // The only thing this says is why an action failed, so any key dismisses
             // it and the list stands: a failed action changed nothing to re-read.
             Popup::Said(_) => {}
@@ -1010,7 +1050,7 @@ impl BootMenu {
     /// running kernel had already been changed away from, and offered no way to see
     /// what it is running.
     fn kernel_base(&self, profile: &Profile) -> usize {
-        kernel_base_of(profile, boot::running_kernel())
+        kernel_base_of(profile, &self.running)
     }
 
     /// Write what the spinners show, where it differs from what the profile has.
@@ -1071,16 +1111,8 @@ impl BootMenu {
         if let Some(e) = &entry {
             flipper_log::logline!("boot menu      {} is to boot {}", p.name, e.id);
         }
-        let job = Job::once("boot-config", move || {
-            let done = video
-                .map_or(Ok(()), |at| boot::set_video_out(&p, at))
-                .and_then(|()| gpio.map_or(Ok(()), |on| boot::set_gpio_header(&p, &on)))
-                .and_then(|()| ram.map_or(Ok(()), |at| boot::set_ram(&p, at)))
-                .and_then(|()| swap.map_or(Ok(()), |at| boot::set_swap(&p, at)))
-                .and_then(|()| entry.map_or(Ok(()), |e| boot::set_kernel(&p.dev, &e.id)));
-            done.map(|()| false)
-        });
-        self.popup = Some(Popup::Busy("Saving".into(), Some(job)));
+        let save = Save { profile: p, video, gpio, ram, swap, entry };
+        self.act("Saving", Action::Save(Box::new(save)));
     }
 
     /// What the kernel line shows: the spinner's kernel while one is picked, else the
@@ -1116,17 +1148,20 @@ impl BootMenu {
             .map(|p| p.dev.clone())
             .unwrap_or_default();
 
-        let from = name.to_string();
-        let to = dest.clone();
-        let job = Job::once("boot-rename", move || boot::rename(&dev, &from, &to).map(|()| false));
-        self.popup = Some(Popup::Busy("Renaming".into(), Some(job)));
+        self.act("Renaming", Action::Rename { dev, from: name.to_string(), to: dest });
     }
 
-    /// Open View, and start the read its size line needs.
+    /// Ask for an action, with the Busy popup that waits for it.
+    fn act(&mut self, busy: &str, action: Action) {
+        self.requests.push(Request::Act(action));
+        self.popup = Some(Popup::Busy(busy.into()));
+    }
+
+    /// Open View, and ask for the read its size line needs.
     ///
-    /// On a thread because it shells out to a tool that mounts the top level and then
-    /// walks the subvolume, which is seconds. The overlays it also shows need no read:
-    /// they were parsed from the entry when the list was.
+    /// Asked rather than done, because it mounts the top level and then walks the
+    /// subvolume, which is seconds. The overlays it also shows need no read: they were
+    /// parsed from the entry when the list was.
     fn open_view(&mut self) {
         self.popup = Some(Popup::View);
         self.popup_index = 0;
@@ -1144,27 +1179,8 @@ impl BootMenu {
             self.space = Some(space.clone());
             self.space_done = true;
         } else {
-            let name = p.name.clone();
-            let dev = p.dev.clone();
             self.space_key = Some(key);
-            self.space_job = Some(Job::once("boot-space", move || {
-                let at = Instant::now();
-                let space = boot::space(&dev, &name);
-                // Both numbers, each said to be what it is. The screen shows the
-                // exclusive one, so a line reporting only the apparent size under
-                // the same name as the row invites the reader to conclude the menu
-                // is wrong: 8.0GB in the log against 4.2GB on the panel is one
-                // subvolume sharing half its extents with the profile it was
-                // stamped from, not a bug.
-                flipper_log::logline!(
-                    "boot           size {} in {:.3}s: {} exclusive, {} apparent",
-                    name,
-                    at.elapsed().as_secs_f64(),
-                    space.as_ref().map_or("unknown", |s| s.unique.as_str()),
-                    space.as_ref().map_or("unknown", |s| s.total.as_str())
-                );
-                space
-            }));
+            self.requests.push(Request::Space { dev: p.dev, name: p.name });
         }
     }
 
@@ -1179,38 +1195,32 @@ impl BootMenu {
         self.gpio_pick = None;
     }
 
-    /// Start one of the Edit actions on a thread.
+    /// Ask for one of the Edit actions.
     ///
-    /// Every one of these shells out to a tool that takes seconds to a minute, so
-    /// none of them can run on the render loop. The message each reports is the
-    /// tool's own last line, because that is where these tools put the reason.
-    fn start_action(&self, action: &str, profile: &Option<Profile>) -> Option<Popup> {
-        let p = profile.clone()?;
-        let existing = self.profiles.clone();
-        let (busy, work): (&str, Work) = match action {
+    /// Every one of these shells out to a tool that takes seconds to a minute. The
+    /// message each reports is the tool's own last line, because that is where these
+    /// tools put the reason.
+    fn start_action(&mut self, action: &str, profile: &Option<Profile>) {
+        let Some(p) = profile.clone() else {
+            self.popup = None;
+            return;
+        };
+        match action {
             // Which moves a digit in this profile's entries: what boots by itself is
             // the first entry there is, not a marker naming one.
-            "Auto Start" => {
-                let name = p.name.clone();
-                ("Saving", Box::new(move || boot::set_auto_start(&p.dev, &name).map(|_| false)))
-            }
+            "Auto Start" => self.act("Saving", Action::AutoStart(p)),
             "Clone" => {
-                let dest = boot::clone_dest(&p, &existing);
-                ("Cloning", Box::new(move || boot::clone(&p.dev, &p.name, &dest).map(|_| false)))
+                let dest = boot::clone_dest(&p, &self.profiles);
+                self.act("Cloning", Action::Clone { profile: p, dest })
             }
-            "Delete" => {
-                ("Deleting", Box::new(move || boot::delete(&p.dev, &p.name).map(|_| false)))
-            }
+            "Delete" => self.act("Deleting", Action::Delete(p)),
             // The one action that can answer "and now the device has to reboot": the
             // running root is the copy moved aside, so the fresh one is only
             // reachable through a reboot.
-            "Factory Reset" => {
-                ("Resetting", Box::new(move || boot::factory_reset(&p.dev, &p.name, &p.origin)))
-            }
+            "Factory Reset" => self.act("Resetting", Action::FactoryReset(p)),
             // Rename is not started here: it needs a name first.
-            _ => return Some(Popup::Edit),
-        };
-        Some(Popup::Busy(busy.to_string(), Some(Job::once("boot-action", work))))
+            _ => self.popup = Some(Popup::Edit),
+        }
     }
 
     /// Boot the profile under the cursor, and give the panel over to saying so.
@@ -1222,7 +1232,6 @@ impl BootMenu {
         // new starts and no spinner outlives the boot; boot-profile unmounts what
         // the tools still hold before it jumps.
         self.popup = None;
-        self.space_job = None;
         self.space_key = None;
         flipper_log::logline!(
             "boot menu      boot {} ({}) on {}",
@@ -1244,256 +1253,223 @@ impl BootMenu {
         // is still held, and boot-profile retries the syscall for it, so the waiting
         // happens where it belongs and this boot is not held up by an image it is about
         // to replace.
-        let arming = match (aim(&p), self.arming_for.as_ref()) {
-            (Some(want), Some(loading)) if want == *loading => self.arming.take(),
-            _ => None,
-        };
-        let job = Job::once("boot-now", move || {
-            if let Some(arm) = arming {
-                if !matches!(arm.wait(ARM_WAIT), Poll::Ready(_)) {
-                    flipper_log::logline!(
-                        "boot menu      gave up waiting for the arm, booting anyway"
-                    );
-                }
-            }
-            boot::boot_now(&p)
-        });
-        self.booting = Some((label, job));
+        let wait_arm = self.arming && aim(&p).is_some_and(|want| self.arming_for == Some(want));
+        if wait_arm {
+            self.arming = false;
+        }
+        self.requests.push(Request::Boot { profile: p, wait_arm });
+        self.booting = Some(label);
     }
 }
 
 impl BootMenu {
-    /// Everything that lands on its own: the profile read, the popup's two reads, an
-    /// action finishing, the countdown running out and the boot answering.
+    /// What came of something the menu asked for.
     ///
-    /// Returns whether anything changed, so a caller can skip a repaint. Spinners
-    /// count as change: nothing else asks for a frame while a read is in flight, and
-    /// a minute of still spinner reads as a hung program.
-    pub fn tick(&mut self) -> bool {
-        let mut moved = false;
-
-        // Every block device the kernel knows, so an SD card, a USB drive, a reader that
-        // took its time and a drive pulled out are all the same event. Cheap enough to keep
-        // doing for as long as the menu is up: a few hundred bytes of procfs every 500ms.
-        if self.parts_polled.elapsed() >= PARTS_POLL {
-            self.parts_polled = Instant::now();
-            let now = partitions();
-            if now != self.parts {
-                self.parts = now;
-                self.parts_settling = true;
-            } else if self.parts_settling {
-                self.parts_settling = false;
-                self.drives_changed();
-            }
-        }
-
-        if let Some(job) = self.pending.as_ref() {
-            match job.poll() {
-                Poll::Ready(listing) => {
-                    flipper_log::logline!(
-                        "boot menu      {} profiles, {} entries{}",
-                        listing.profiles.len(),
-                        listing.profiles.iter().map(|p| p.entries.len()).sum::<usize>(),
-                        if listing.hidden == 0 {
-                            String::new()
-                        } else {
-                            format!(
-                                ", {} below {}.{} not shown",
-                                listing.hidden,
-                                flipper_sys::boot::MIN_KERNEL.0,
-                                flipper_sys::boot::MIN_KERNEL.1
-                            )
-                        }
-                    );
-                    self.profiles = listing.profiles;
-                    self.first = listing.first;
-                    self.pending = None;
-                    match self.keep.take() {
-                        // A re-read nobody asked for: back onto the same profile, or as
-                        // close as the shorter list allows if it is gone.
-                        Some((name, dev)) => {
-                            match self.profiles.iter().position(|p| p.name == name && p.dev == dev)
-                            {
-                                Some(at) => self.selected = at as i32,
-                                None => {
-                                    let last = self.profiles.len().saturating_sub(1) as i32;
-                                    self.selected = self.selected.clamp(0, last.max(0));
-                                }
-                            }
-                        }
-                        None => self.select_marked(),
-                    }
-                    moved = true;
-                    // The countdown only runs when there is something for it to
-                    // boot: it boots the row wearing the heart, so with nothing marked
-                    // -- including a mark on an entry that is gone -- there is nothing
-                    // to count down to and the menu waits. Started when the list lands
-                    // rather than when the screen opens, because counting down against
-                    // an empty list is a race.
-                    if self.auto_start == AutoStart::Countdown
-                        && !self.cancelled
-                        && self.started.is_none()
-                        && self.first.is_some()
-                    {
-                        self.started = Some(Instant::now());
-                        if let Some(p) = self.first.and_then(|at| self.profiles.get(at)) {
-                            flipper_log::logline!(
-                                "boot menu      countdown {}s to {} ({})",
-                                TIMEOUT.as_secs(),
-                                p.name,
-                                p.entries.first().map_or("no kernel", |e| e.id.as_str())
-                            );
-                        }
-                    }
-                    // Not part of the countdown: flipctl opens this list without one and
-                    // still boots the marked profile more often than any other. Loading
-                    // starts as the list lands rather than near a deadline, since the
-                    // whole point is to spend the wait on it, and a boot asked for while
-                    // it runs waits out the kexec lock either way.
-                    self.arm_marked();
+    /// An answer nothing is waiting for any more is dropped: a list read again, a View
+    /// closed by a boot, an arm discarded. A size is kept whatever happens to View,
+    /// since nothing here can change it.
+    pub fn answer(&mut self, answer: Answer) {
+        match answer {
+            Answer::Listing(listing) if self.pending => self.listed(listing),
+            Answer::Listing(_) => {}
+            Answer::Space { dev, name, space } => {
+                let key = (dev, name);
+                if let Some(measured) = space.as_ref() {
+                    self.measured.insert(key.clone(), measured.clone());
                 }
-                Poll::Pending => {
-                    // The load spinner picks its frame from the clock, so it needs a
-                    // repaint asked for while the read runs.
-                    moved = true;
-                }
-                Poll::Lost => self.pending = None,
-            }
-        }
-
-        if let Some(job) = self.space_job.as_ref() {
-            match job.poll() {
-                Poll::Ready(space) => {
-                    if let (Some(key), Some(measured)) = (self.space_key.take(), space.as_ref()) {
-                        self.measured.insert(key, measured.clone());
-                    }
+                if self.space_key.as_ref() == Some(&key) {
+                    self.space_key = None;
                     self.space = space;
                     self.space_done = true;
-                    self.space_job = None;
-                    moved = true;
-                }
-                Poll::Pending => moved = true,
-                Poll::Lost => {
-                    self.space_job = None;
-                    self.space_key = None;
                 }
             }
-        }
-        // Nothing on screen turns on this: an arm is a boot made faster, not an answer.
-        // It is collected only so a failure is said out loud, and so the thread's end is
-        // noticed rather than left in flight for the life of the menu.
-        if let Some(job) = self.arming.as_ref() {
-            match job.poll() {
-                Poll::Ready(res) => {
-                    self.arming = None;
-                    let for_what = self.arming_for.take();
-                    let took = self.arm_started.take().map(|at| at.elapsed());
-                    let holding = match res {
-                        Ok(holding) => holding,
-                        Err(e) => {
-                            flipper_log::logline!("boot menu      arming failed: {e}");
-                            false
-                        }
-                    };
-                    // What the kernel took, or did not: a failure and a profile the
-                    // tool pivots into both leave nothing behind to discard.
-                    if self.asked == for_what {
-                        self.holding = holding;
-                    }
-                    // The first real load answers the only question about this kernel
-                    // that matters here, which is what a load costs on it.
-                    if let (None, Some(took)) = (self.cheap, took) {
-                        if let Some(cheap) = cheap_from(holding, took) {
-                            self.cheap = Some(cheap);
-                            flipper_log::logline!(
-                                "boot menu      loading took {}ms, {}",
-                                took.as_millis(),
-                                if cheap {
-                                    "following the cursor"
-                                } else {
-                                    "arming the marked profile only"
-                                }
-                            );
-                        }
-                    }
-                }
-                Poll::Lost => {
-                    self.arming = None;
-                    self.arming_for = None;
-                }
-                Poll::Pending => {}
+            // Nothing on screen turns on this: an arm is a boot made faster, not an
+            // answer. It is collected only so a failure is said out loud.
+            Answer::Armed(res) if self.arming => self.armed(res),
+            Answer::Armed(_) => {}
+            Answer::Done(res) if matches!(self.popup, Some(Popup::Busy(_))) && !self.rebooting => {
+                self.done(res)
             }
+            Answer::Done(_) => {}
+            // A refused reboot leaves the machine where it stood, and a popup saying it
+            // is going down is then the one thing on screen that is not true. The list
+            // is read again with it: the reset itself worked, so the fresh profile is
+            // there to be booted by hand.
+            Answer::RebootRefused(reason) if self.rebooting => {
+                flipper_log::logline!("boot action    reboot refused: {reason}");
+                self.rebooting = false;
+                self.popup = Some(Popup::Said("Reboot refused".into()));
+                self.reread();
+            }
+            Answer::RebootRefused(_) => {}
+            Answer::Booted(res) => self.booted(res),
         }
-        // And then keep whatever the cursor has settled on loaded, where that is cheap.
-        self.arm_cursor();
+    }
 
-        // A finished action says nothing: the popup closes and the list is read
-        // again, which is the answer. Only a failure has something to report, and it
-        // waits for a key.
-        let mut restart_read = false;
-        // Whether an action finished at all, however it went: one that failed may have
-        // got part of the way, so what is loaded is no more trustworthy than after one
-        // that worked.
-        let mut acted = false;
-        if let Some(Popup::Busy(what, Some(job))) = self.popup.as_ref() {
-            match job.poll() {
-                Poll::Ready(Ok(rebooting)) => {
-                    flipper_log::logline!("boot action    {what} done, rebooting={rebooting}");
-                    acted = true;
-                    self.popup = if rebooting {
-                        // The popup only says the machine is going down; this is what
-                        // sends it. The running root is the copy the reset moved
-                        // aside, so the fresh profile is reachable no other way.
-                        self.rebooting = Some(flipper_sys::system::reboot());
-                        Some(Popup::Busy("Rebooting".into(), None))
-                    } else {
-                        restart_read = true;
-                        None
-                    };
-                    moved = true;
-                }
-                Poll::Ready(Err(e)) => {
-                    flipper_log::logline!("boot action    {what} failed: {e}");
-                    acted = true;
-                    self.popup = Some(Popup::Said(e));
-                    moved = true;
-                }
-                Poll::Pending => moved = true,
-                Poll::Lost => {
-                    self.popup = Some(Popup::Said("action stopped".into()));
-                    moved = true;
+    fn listed(&mut self, listing: Listing) {
+        flipper_log::logline!(
+            "boot menu      {} profiles, {} entries{}",
+            listing.profiles.len(),
+            listing.profiles.iter().map(|p| p.entries.len()).sum::<usize>(),
+            if listing.hidden == 0 {
+                String::new()
+            } else {
+                format!(
+                    ", {} below {}.{} not shown",
+                    listing.hidden,
+                    flipper_sys::boot::MIN_KERNEL.0,
+                    flipper_sys::boot::MIN_KERNEL.1
+                )
+            }
+        );
+        self.profiles = listing.profiles;
+        self.first = listing.first;
+        self.pending = false;
+        match self.keep.take() {
+            // A re-read nobody asked for: back onto the same profile, or as close as the
+            // shorter list allows if it is gone.
+            Some((name, dev)) => {
+                match self.profiles.iter().position(|p| p.name == name && p.dev == dev) {
+                    Some(at) => self.selected = at as i32,
+                    None => {
+                        let last = self.profiles.len().saturating_sub(1) as i32;
+                        self.selected = self.selected.clamp(0, last.max(0));
+                    }
                 }
             }
+            None => self.select_marked(),
         }
-        // A refused reboot leaves the machine where it stood, and a popup saying it is
-        // going down is then the one thing on screen that is not true. The list is read
-        // again with it: the reset itself worked, so the fresh profile is there to be
-        // booted by hand. Nothing is drawn while the answer is only "not yet".
-        if let Some(job) = self.rebooting.as_ref() {
-            match job.poll() {
-                Poll::Ready(reason) => {
-                    flipper_log::logline!("boot action    reboot refused: {reason}");
-                    self.rebooting = None;
-                    self.popup = Some(Popup::Said("Reboot refused".into()));
-                    restart_read = true;
-                    moved = true;
-                }
-                Poll::Pending => {}
-                Poll::Lost => self.rebooting = None,
+        // The countdown only runs when there is something for it to boot: it boots the
+        // row wearing the heart, so with nothing marked -- including a mark on an entry
+        // that is gone -- there is nothing to count down to and the menu waits. Started
+        // when the list lands rather than when the screen opens, because counting down
+        // against an empty list is a race.
+        if self.auto_start == AutoStart::Countdown
+            && !self.cancelled
+            && self.started.is_none()
+            && self.first.is_some()
+        {
+            self.started = Some(Instant::now());
+            if let Some(p) = self.first.and_then(|at| self.profiles.get(at)) {
+                flipper_log::logline!(
+                    "boot menu      countdown {}s to {} ({})",
+                    TIMEOUT.as_secs(),
+                    p.name,
+                    p.entries.first().map_or("no kernel", |e| e.id.as_str())
+                );
             }
         }
-        if acted {
-            // What is loaded was built from how things were before that action. The
-            // entry's own name is not enough to tell: setting the video out leaves the
-            // id alone and changes what the entry boots, so an image loaded from it is
-            // stale while looking current, both to this menu and to the tool's own
-            // record of what it armed. So the image goes and the next tick loads what
-            // is wanted now.
-            self.discard_arm();
+        // Not part of the countdown: flipctl opens this list without one and still boots
+        // the marked profile more often than any other. Loading starts as the list lands
+        // rather than near a deadline, since the whole point is to spend the wait on it,
+        // and a boot asked for while it runs waits out the kexec lock either way.
+        self.arm_marked();
+    }
+
+    fn armed(&mut self, res: Result<bool, String>) {
+        self.arming = false;
+        let for_what = self.arming_for.take();
+        let took = self.arm_started.take().map(|at| at.elapsed());
+        let holding = match res {
+            Ok(holding) => holding,
+            Err(e) => {
+                flipper_log::logline!("boot menu      arming failed: {e}");
+                false
+            }
+        };
+        // What the kernel took, or did not: a failure and a profile the tool pivots
+        // into both leave nothing behind to discard.
+        if self.asked == for_what {
+            self.holding = holding;
         }
-        if restart_read {
+        // The first real load answers the only question about this kernel that matters
+        // here, which is what a load costs on it.
+        if let (None, Some(took)) = (self.cheap, took) {
+            if let Some(cheap) = cheap_from(holding, took) {
+                self.cheap = Some(cheap);
+                flipper_log::logline!(
+                    "boot menu      loading took {}ms, {}",
+                    took.as_millis(),
+                    if cheap { "following the cursor" } else { "arming the marked profile only" }
+                );
+            }
+        }
+    }
+
+    /// A finished action says nothing: the popup closes and the list is read again,
+    /// which is the answer. Only a failure has something to report, and it waits for a
+    /// key.
+    fn done(&mut self, res: Result<bool, String>) {
+        let what = match &self.popup {
+            Some(Popup::Busy(what)) => what.clone(),
+            _ => String::new(),
+        };
+        match res {
+            Ok(rebooting) => {
+                flipper_log::logline!("boot action    {what} done, rebooting={rebooting}");
+                if rebooting {
+                    // The popup only says the machine is going down; this is what sends
+                    // it. The running root is the copy the reset moved aside, so the
+                    // fresh profile is reachable no other way.
+                    self.rebooting = true;
+                    self.requests.push(Request::Reboot);
+                    self.popup = Some(Popup::Busy("Rebooting".into()));
+                } else {
+                    self.popup = None;
+                }
+            }
+            Err(e) => {
+                flipper_log::logline!("boot action    {what} failed: {e}");
+                self.popup = Some(Popup::Said(e));
+            }
+        }
+        // However it went: one that failed may have got part of the way. What is loaded
+        // was built from how things were before that action, and the entry's own name
+        // is not enough to tell: setting the video out leaves the id alone and changes
+        // what the entry boots, so an image loaded from it is stale while looking
+        // current. So the image goes and the next tick loads what is wanted now.
+        self.discard_arm();
+        if !self.rebooting && self.popup.is_none() {
             self.reread();
         }
+    }
+
+    /// The two ways the machine can still be here after a boot: a boot that would not
+    /// load, which is the one boot failure a person can act on, and a dry run, which
+    /// loaded the image and unloaded it again. Both have to say so, or the panel stands
+    /// still on a boot that never happened. Handing over has nothing left to say.
+    fn booted(&mut self, res: Result<bool, String>) {
+        let Some(label) = self.booting.as_ref() else { return };
+        let message = match res {
+            Err(e) => {
+                flipper_log::logline!("boot menu      boot refused: {e}");
+                e
+            }
+            Ok(true) => {
+                flipper_log::logline!("boot menu      dry run: {label} loaded and unloaded");
+                format!("{label}: loaded OK (dry run)")
+            }
+            Ok(false) => return,
+        };
+        self.booting = None;
+        self.popup = Some(Popup::Said(message));
+        self.popup_index = 0;
+    }
+
+    /// What runs on the clock: the countdown and the arm that follows the cursor.
+    ///
+    /// Returns whether anything changed, so a caller can skip a repaint. Spinners count
+    /// as change: nothing else asks for a frame while a read is in flight, and a minute
+    /// of still spinner reads as a hung program.
+    pub fn tick(&mut self) -> bool {
+        // The load spinner, the size spinner and the Busy one pick their frame from the
+        // clock, so they need a repaint asked for while they wait.
+        let mut moved = self.pending
+            || (self.space_key.is_some() && !self.space_done)
+            || (matches!(self.popup, Some(Popup::Busy(_))) && !self.rebooting);
+
+        // Keep whatever the cursor has settled on loaded, where that is cheap.
+        self.arm_cursor();
 
         // Time up: boot the first entry there is. The countdown is cleared first, so a boot
         // that fails leaves the menu sitting there rather than trying again every
@@ -1513,39 +1489,6 @@ impl BootMenu {
                 moved = true;
             }
         }
-
-        // The two ways the machine can still be here after a boot: a boot that would not
-        // load, which is the one boot failure a person can act on, and a dry run, which
-        // loaded the image and unloaded it again. Both have to say so, or the panel
-        // stands still on a boot that never happened.
-        let said = match self.booting.as_ref() {
-            Some((label, job)) => match job.poll() {
-                Poll::Ready(Err(e)) => {
-                    flipper_log::logline!("boot menu      boot refused: {e}");
-                    Some(e)
-                }
-                Poll::Ready(Ok(true)) => {
-                    flipper_log::logline!("boot menu      dry run: {label} loaded and unloaded");
-                    Some(format!("{label}: loaded OK (dry run)"))
-                }
-                // Handing over, or the thread is gone: nothing left to say.
-                Poll::Ready(Ok(false)) | Poll::Lost => None,
-                // Still loading the kernel, and nothing is asked to change while it
-                // does: a frame committed now is an SPI transfer that leaves the DMA
-                // controller armed for the next kernel to trip over, which is a panic
-                // it cannot even report. The panel stands still on the menu. The boot
-                // itself is on its own thread and waits for none of it.
-                Poll::Pending => None,
-            },
-            None => None,
-        };
-        if let Some(message) = said {
-            self.booting = None;
-            self.popup = Some(Popup::Said(message));
-            self.popup_index = 0;
-            moved = true;
-        }
-
         moved
     }
 }
@@ -1658,11 +1601,7 @@ impl BootMenu {
                 // the session plainly has. The kernel it will boot next is the Kernel
                 // line in Config, which is where choosing it happens.
                 let shown = if profile.booted {
-                    profile
-                        .entries
-                        .iter()
-                        .find(|e| e.version == boot::running_kernel())
-                        .unwrap_or(&entry)
+                    profile.entries.iter().find(|e| e.version == self.running).unwrap_or(&entry)
                 } else {
                     &entry
                 };
@@ -1677,7 +1616,7 @@ impl BootMenu {
                 // good by REMOVING its counter, so one a boot blessed and one that was
                 // never counted are the same file, and set-boot-order --list prints a
                 // dash for both.
-                let state = if profile.booted && shown.version == boot::running_kernel() {
+                let state = if profile.booted && shown.version == self.running {
                     Some("good")
                 } else {
                     shown.state()
@@ -1815,10 +1754,8 @@ impl BootMenu {
             // frames are committed to the panel while the machine is going down: a
             // boot leaves it alone for the same reason. So the word stands on
             // its own and the last frame is the one already drawn.
-            Some(Popup::Busy(what, rx)) => message.push(match rx {
-                Some(_) => format!("{what} {spin}"),
-                None => what.clone(),
-            }),
+            Some(Popup::Busy(what)) if self.rebooting => message.push(what.clone()),
+            Some(Popup::Busy(what)) => message.push(format!("{what} {spin}")),
             Some(Popup::Said(msg)) => {
                 message.extend(msg.lines().map(str::to_string));
                 button = "Press any key".into();
@@ -1954,10 +1891,10 @@ impl BootMenu {
             scroll,
             countdown,
             remaining,
-            loading: self.pending.is_some(),
+            loading: self.pending,
             spin_frame: (frame % SPIN_FRAMES as u128) as i32,
-            booting: self.booting.as_ref().map(|(l, _)| l.clone()).unwrap_or_default(),
-            going_down: self.rebooting.is_some(),
+            booting: self.booting.clone().unwrap_or_default(),
+            going_down: self.rebooting,
             popup_open: self.popup.is_some(),
             popup_title: title,
             popup_icon,
@@ -2143,7 +2080,7 @@ mod tests {
     /// same boot the change was meant to alter.
     #[test]
     fn a_change_discards_what_was_loaded() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let aim = on("", "900-flipperos-Desktop-7.2.0");
         menu.asked = Some(aim.clone());
         menu.holding = true;
@@ -2172,7 +2109,7 @@ mod tests {
     /// would leave it sorting last and something else booting by itself.
     #[test]
     fn auto_start_refuses_a_failed_profile() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         menu.profiles = vec![failed("@Desktop")];
         let at = boot::edit_actions(&menu.profiles[0]).iter().position(|a| *a == "Auto Start");
         menu.popup_index = at.expect("Auto Start is offered");
@@ -2189,7 +2126,7 @@ mod tests {
     #[test]
     fn a_long_error_wraps_inside_the_popup() {
         use flipper_gfx::theme::metric::{POPUP_MAX_W, POPUP_PAD_H};
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         menu.profiles = vec![failed("@Basic__Basic-clone__")];
         menu.popup = Some(Popup::Said(
             "Refusing to rename the currently booted profile (@Basic__Basic-clone__); \
@@ -2208,7 +2145,7 @@ mod tests {
     /// What it was last used stays available to whoever has the room to show it.
     #[test]
     fn a_failed_row_is_marked_whatever_its_name() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let long = "@Desktop__A-Very-Long-Name-For-A-Profile-That-Was-Cloned__";
         menu.profiles = vec![failed("@Desktop"), failed(long)];
         let rows = menu.view().rows;
@@ -2235,7 +2172,7 @@ mod tests {
     /// a person who changed the kernel and pressed Down was thrown out to the list.
     #[test]
     fn config_keeps_its_picks_while_the_cursor_moves() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_KERNEL);
         menu.config_key(FlipperKey::Right, &profile);
         assert_eq!(menu.kernel_pick, Some(1));
@@ -2272,7 +2209,7 @@ mod tests {
     /// Config on the same line, with nothing saved yet.
     #[test]
     fn gpio_opens_from_config_and_goes_back_to_it() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_GPIO);
         menu.config_key(FlipperKey::Ok, &profile);
         assert!(matches!(menu.popup, Some(Popup::Gpio)), "OK did not open the GPIO page");
@@ -2288,10 +2225,10 @@ mod tests {
     /// another holds stays off and drops the chevron that would turn it on.
     #[test]
     fn gpio_buses_toggle_and_a_clash_stays_off() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_GPIO);
         menu.profiles = profile.clone().into_iter().collect();
-        menu.pending = None;
+        menu.pending = false;
         menu.popup = Some(Popup::Gpio);
         let at = |label: &str| boot::GPIO_HEADER.iter().position(|(_, l, _)| *l == label).unwrap();
         let line = |menu: &BootMenu, i: usize| {
@@ -2335,10 +2272,10 @@ mod tests {
         let full = ["UART5", "UART6", "I2C3", "PWM2 ch4", "PWM2 ch5", "PWM2 ch6", "PWM2 ch7"];
         assert_eq!(gpio_summary(&on(&full)), "UART5, UART6, I2C3, PWM2 ch4-7");
 
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_GPIO);
         menu.profiles = profile.clone().into_iter().collect();
-        menu.pending = None;
+        menu.pending = false;
         assert_eq!(menu.view().popup_lines[CONFIG_GPIO].value, "Off");
         menu.gpio_pick = Some(on(&["I2C4"]));
         let line = &menu.view().popup_lines[CONFIG_GPIO];
@@ -2349,10 +2286,10 @@ mod tests {
     /// window the cursor is in, and Config, which fits, shows every line unscrolled.
     #[test]
     fn a_popup_too_tall_for_the_panel_scrolls() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_GPIO);
         menu.profiles = profile.clone().into_iter().collect();
-        menu.pending = None;
+        menu.pending = false;
 
         let view = menu.view();
         assert_eq!((view.popup_scroll_total, view.popup_scroll_offset), (7, 0));
@@ -2377,10 +2314,10 @@ mod tests {
     /// drops the chevron that points past it.
     #[test]
     fn config_spinners_stop_at_their_ends() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_SWAP);
         menu.profiles = profile.clone().into_iter().collect();
-        menu.pending = None;
+        menu.pending = false;
         let swap_line = |menu: &BootMenu| {
             let view = menu.view();
             let l = &view.popup_lines[CONFIG_SWAP];
@@ -2403,7 +2340,7 @@ mod tests {
     /// turned and turned back is nothing changed: there is nothing to save.
     #[test]
     fn config_with_nothing_changed_goes_back_to_view() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         let profile = config(&mut menu, CONFIG_KERNEL);
         menu.config_key(FlipperKey::Back, &profile);
         assert!(matches!(menu.popup, Some(Popup::View)));
@@ -2427,7 +2364,7 @@ mod tests {
     /// /sys/kernel/kexec_loaded still 1 from an earlier session is what that leaves.
     #[test]
     fn a_reread_does_not_forget_a_loaded_image() {
-        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
         // Nothing has been loaded, so there is nothing to discard.
         assert!(!menu.holds_an_arm());
 
@@ -2439,5 +2376,138 @@ mod tests {
         // the image either way.
         menu.reread();
         assert!(menu.holds_an_arm(), "a re-read forgot an image the kernel is still holding");
+    }
+
+    fn bootable(name: &str) -> boot::Profile {
+        boot::Profile {
+            name: name.into(),
+            dev: "/dev/ufs".into(),
+            entries: vec![boot::Entry { id: format!("900-{name}"), ..entry("7.3.0") }],
+            ..Default::default()
+        }
+    }
+
+    fn listed(menu: &mut BootMenu, profiles: Vec<boot::Profile>) {
+        menu.answer(Answer::Listing(Listing { profiles, first: Some(0), hidden: 0 }));
+    }
+
+    /// Opening asks for the list and nothing else, and the list landing asks for the
+    /// marked profile's image: the countdown's boot is the one worth having ready.
+    #[test]
+    fn the_list_is_asked_for_and_its_answer_arms_the_marked_profile() {
+        let mut menu = BootMenu::open(4, AutoStart::Countdown, Kernels::Modern, "");
+        assert_eq!(menu.take_requests(), [Request::Listing(Kernels::Modern)]);
+        assert!(menu.view().loading);
+
+        listed(&mut menu, vec![bootable("@Desktop"), bootable("@Basic")]);
+        assert!(!menu.view().loading);
+        assert_eq!(menu.take_requests(), [Request::Arm(bootable("@Desktop"))]);
+        assert!(menu.holds_an_arm(), "an arm in flight is one to discard on the way out");
+        assert!(menu.started.is_some(), "the countdown did not start");
+    }
+
+    /// A list read again replaces the one in flight, and an answer nobody is waiting
+    /// for any more changes nothing.
+    #[test]
+    fn an_answer_nobody_waits_for_is_dropped() {
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Desktop")]);
+        menu.take_requests();
+        listed(&mut menu, vec![bootable("@Desktop"), bootable("@Basic")]);
+        assert_eq!(menu.profiles().len(), 1);
+        assert!(menu.take_requests().is_empty());
+
+        menu.answer(Answer::Done(Err("late".into())));
+        assert!(!menu.popup_open(), "an action nobody started opened a popup");
+    }
+
+    /// A boot of the entry being loaded waits for that load instead of starting
+    /// another behind it, and the load's own answer no longer matters.
+    #[test]
+    fn a_boot_waits_for_the_arm_of_its_own_entry() {
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Desktop"), bootable("@Basic")]);
+        menu.take_requests();
+
+        menu.key(KeyEvent { key: FlipperKey::Ok, down: true });
+        assert_eq!(
+            menu.take_requests(),
+            [Request::Boot { profile: bootable("@Desktop"), wait_arm: true }]
+        );
+        assert!(!menu.holds_an_arm(), "the image a boot is about to use was to be discarded");
+        assert!(!menu.can_leave());
+
+        // Another row: the load in flight is for something else and is not waited for.
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Desktop"), bootable("@Basic")]);
+        menu.take_requests();
+        menu.key(KeyEvent { key: FlipperKey::Down, down: true });
+        menu.key(KeyEvent { key: FlipperKey::Ok, down: true });
+        assert_eq!(
+            menu.take_requests(),
+            [Request::Boot { profile: bootable("@Basic"), wait_arm: false }]
+        );
+
+        // Refused: said, and the menu is usable again.
+        menu.answer(Answer::Booted(Err("no kernel".into())));
+        assert_eq!(menu.view().popup_message, ["no kernel"]);
+        assert!(menu.can_leave());
+    }
+
+    /// A factory reset that needs a reboot asks for one and says the machine is going
+    /// down; a refusal says so and reads the list again.
+    #[test]
+    fn a_reset_reboots_and_a_refusal_is_said() {
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Desktop")]);
+        menu.take_requests();
+        menu.start_action("Factory Reset", &Some(bootable("@Desktop")));
+        assert_eq!(
+            menu.take_requests(),
+            [Request::Act(Action::FactoryReset(bootable("@Desktop")))]
+        );
+        assert!(!menu.can_leave());
+
+        menu.answer(Answer::Done(Ok(true)));
+        assert!(menu.view().going_down);
+        assert_eq!(menu.take_requests(), [Request::Reboot, Request::Disarm]);
+
+        menu.answer(Answer::RebootRefused("inhibited".into()));
+        assert!(!menu.view().going_down);
+        assert_eq!(menu.view().popup_message, ["Reboot refused"]);
+        assert_eq!(menu.take_requests(), [Request::Listing(Kernels::Modern)]);
+    }
+
+    /// A size is kept by drive and profile, so View asks for it once; one landing
+    /// for another profile is kept without being shown.
+    #[test]
+    fn a_size_is_asked_for_once() {
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Desktop"), bootable("@Basic")]);
+        menu.take_requests();
+        menu.key(KeyEvent { key: FlipperKey::View, down: true });
+        let ask = Request::Space { dev: "/dev/ufs".into(), name: "@Desktop".into() };
+        assert_eq!(menu.take_requests(), [ask]);
+        assert!(menu.view().size_loading);
+
+        let space =
+            Space { unique: "4.2GB".into(), referenced: "4.0GB".into(), total: "8.0GB".into() };
+        menu.answer(Answer::Space {
+            dev: "/dev/ufs".into(),
+            name: "@Basic".into(),
+            space: Some(space.clone()),
+        });
+        assert!(menu.view().size_loading, "another profile's size was shown");
+        menu.answer(Answer::Space {
+            dev: "/dev/ufs".into(),
+            name: "@Desktop".into(),
+            space: Some(space),
+        });
+        assert!(!menu.view().size_loading);
+
+        menu.key(KeyEvent { key: FlipperKey::Back, down: true });
+        menu.key(KeyEvent { key: FlipperKey::View, down: true });
+        assert!(menu.take_requests().is_empty(), "a measured size was asked for again");
+        assert!(!menu.view().size_loading);
     }
 }

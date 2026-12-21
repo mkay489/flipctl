@@ -1442,6 +1442,7 @@ dependencies = [
 name = "flipctl-shell"
 version = "0.1.0"
 dependencies = [
+ "flipper-boot",
  "flipper-host",
  "flipper-remote",
  "flipper-sys",
@@ -1453,9 +1454,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "flipper-boot"
+version = "0.1.0"
+dependencies = [
+ "flipper-log",
+ "flipper-sys",
+ "flipper-vmodel",
+]
+
+[[package]]
 name = "flipper-boot-menu"
 version = "0.1.0"
 dependencies = [
+ "flipper-boot",
  "flipper-sys",
  "flipper-tokens",
  "flipper-ui",

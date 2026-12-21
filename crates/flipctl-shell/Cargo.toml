@@ -23,6 +23,7 @@ flipper-ui.workspace = true
 flipper-host = { path = "../flipper-host" }
 flipper-sys = { path = "../flipper-sys" }
 flipper-vmodel = { path = "../flipper-vmodel" }
+flipper-boot = { path = "../flipper-boot" }
 flipper-remote = { path = "../flipper-remote", optional = true }
 png = { version = "0.17", optional = true }
 qrcodegen = { version = "1.8", optional = true }

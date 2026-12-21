@@ -5,10 +5,10 @@
 //! with that profile's own kernel, initrd and device tree. It supplies no kernel of
 //! its own and boots nothing by itself.
 //!
-//! Everything it knows lives in flipper-ui: the screen is flipctl's own boot menu
-//! body, the decisions are `boot_menu::BootMenu`, and the profiles come from the
-//! btrfs tools. What is here is the loop, the panel, the keys, and the keyboard a
-//! rename needs.
+//! Everything it knows is shared with flipctl: the screen is flipctl's own boot menu
+//! body, the decisions are `boot_menu::BootMenu`, flipper-boot's `Runner` does what
+//! it asks, and the profiles come from the btrfs tools. What is here is the loop, the
+//! panel, the keys, and the keyboard a rename needs.
 //!
 //! When stdio is a terminal, the same menu is drawn on it as well, so a boot can be
 //! watched and driven from a debug probe. One `BootMenu` answers both: the terminal
@@ -103,7 +103,8 @@ fn run(card: Option<&str>, kernels: Kernels, want_tui: bool) -> std::io::Result<
     let ui = Menu::new().map_err(|e| std::io::Error::other(e.to_string()))?;
     ui.show().map_err(|e| std::io::Error::other(e.to_string()))?;
 
-    let mut menu = BootMenu::open(BOOT_VISIBLE_ROWS, AutoStart::Countdown, kernels);
+    let mut menu = flipper_boot::open(BOOT_VISIBLE_ROWS, AutoStart::Countdown, kernels);
+    let mut runner = flipper_boot::Runner::new();
     // The keyboard a rename asks for, and the profile it is renaming.
     let mut kb: Option<keyboard::TextInput> = None;
     let mut kb_for = String::new();
@@ -164,9 +165,7 @@ fn run(card: Option<&str>, kernels: Kernels, want_tui: bool) -> std::io::Result<
                 // what asking for a shell asked for. init respawns the menu when the
                 // shell exits, because exec keeps this PID.
                 TerminalEvent::Quit => {
-                    if menu.holds_an_arm() {
-                        flipper_sys::boot::disarm();
-                    }
+                    runner.leave(&menu);
                     if let Some(terminal) = tui.take() {
                         terminal.stop();
                     }
@@ -193,7 +192,7 @@ fn run(card: Option<&str>, kernels: Kernels, want_tui: bool) -> std::io::Result<
             dirty = true;
         }
 
-        if menu.tick() {
+        if runner.pump(&mut menu) {
             dirty = true;
         }
         if let Some(field) = kb.as_mut() {

@@ -370,7 +370,11 @@ impl Shell {
                 detached: false,
                 missing: None,
             },
-            boot_screen: BootScreen { menu: None, buzzed: false },
+            boot_screen: BootScreen {
+                menu: None,
+                runner: flipper_boot::Runner::new(),
+                buzzed: false,
+            },
             keyboard: Keyboard {
                 input: None,
                 purpose: KbFor::Profile(String::new()),

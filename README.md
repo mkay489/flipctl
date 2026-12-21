@@ -54,6 +54,7 @@ So, in the terms the rest of the org states this in:
 | `crates/flipper-host/src/ipc.rs` | The socket a desktop hands a bundle to, behind `flipctl open`. |
 | `crates/flipper-remote/` | Browser view: frame stream, input endpoint, comparison page, app installs and OS updates from a PC. |
 | `crates/flipper-vmodel/` | The view models: each screen's state, keys and rows as plain Rust, returning `Outcome`s and a view. Draws nothing. |
+| `crates/flipper-boot/` | Runs what the boot menu asks for (the list, arms, actions, the boot), for flipctl and the boot menu image alike. |
 | `crates/flipper-ui/src/tui/` | The same view models in a character grid, for a serial console. Cursive over crossterm, behind the `tui` feature. |
 | `tools/` | Converters for the prototype's packed fonts and 6-bit greyscale sprites. |
 | `crates/flipper-gfx/` | What the panel is drawn with: grey pixels, the bitmap fonts, the Rust theme generated from `tokens.toml`, the keys, Slint's software renderer glue. flipper-ui re-exports it. |
