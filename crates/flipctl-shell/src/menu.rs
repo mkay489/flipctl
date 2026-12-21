@@ -680,7 +680,7 @@ impl crate::panel::Shell {
         // reports dirty and the previous screen's rows would stay.
         self.detail_page.dirty = true;
         self.detail_page.applying = detail::Applying::No;
-        self.detail_page.apply_rx = None;
+        self.detail_page.apply_job = None;
         // Push the crumb so the trail reads "> Settings > Battery info", which is
         // what the prototype's stack-derived breadcrumb gives.
         self.nav.stack.last_mut().unwrap().1 = self.nav.selected;

@@ -12,6 +12,7 @@ pub mod component;
 pub mod fetch;
 #[cfg(feature = "device")]
 pub mod haptic;
+pub mod job;
 pub mod json;
 pub mod leds;
 pub mod modem_manager;

@@ -45,7 +45,7 @@ pub use flipper_host::{sway, wl, wl_sink};
 #[cfg(feature = "device")]
 pub use flipper_sys::haptic;
 pub use flipper_sys::{
-    battery, boot, charging, cmd, component, fetch, json, leds, modem_manager, net, net_leds,
+    battery, boot, charging, cmd, component, fetch, job, json, leds, modem_manager, net, net_leds,
     netlink, nl80211, profile_update, route_watch, rundir, settings, simsel, status, sysinfo,
     system, update, usb_pd, wake, watch,
 };
