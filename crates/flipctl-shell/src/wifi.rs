@@ -1,5 +1,5 @@
-//! The Wi-Fi page's binding: its view model's outcomes carried out, and its view
-//! handed to the window as Slint's own structs.
+//! The Wi-Fi page's binding: its view model's outcomes carried out, what it reads
+//! read for it, and its view handed to the window as Slint's own structs.
 //!
 //! The page itself, keys to state to view, is `flipper_vmodel::wifi_page`, where a test
 //! can drive it without a window. What is here is what only this binary has.
@@ -7,14 +7,50 @@
 #[cfg(feature = "device")]
 use crate::panel::Key;
 #[cfg(feature = "device")]
+use flipper_sys::job::{Job, Poll};
+#[cfg(feature = "device")]
+use flipper_sys::watch::Watch;
+#[cfg(feature = "device")]
+use flipper_sys::wifi::{Details, Saved, ScanSource};
+#[cfg(feature = "device")]
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 use flipper_vmodel::wifi::{DetailRow, NetRow, Row};
 #[cfg(feature = "device")]
+use flipper_vmodel::wifi_page::Write;
+#[cfg(feature = "device")]
 use flipper_vmodel::wifi_page::{ModalRows, WifiView};
 #[cfg(feature = "device")]
 use std::time::Instant;
+
+/// What the page reads, held while it is open and dropped when it is left.
+///
+/// Dropping this is the prototype's `exit()`: both pollers stop, and with them
+/// every `nmcli` this screen was costing. A read or a write that is out is let go
+/// too; nmcli carries on, but nobody is waiting for its answer.
+#[cfg(feature = "device")]
+pub(crate) struct Feeds {
+    scan: ScanSource,
+    saved: Watch<Option<Vec<Saved>>>,
+    details: Option<(String, Job<Details>)>,
+    write: Option<Job<Result<(), String>>>,
+}
+
+#[cfg(feature = "device")]
+impl Feeds {
+    /// Both pollers, started as the page opens, which is what wifi.js's enter()
+    /// does: a scan list and the saved profiles are several nmcli processes a
+    /// minute between them, and nothing else on the device wants either.
+    pub(crate) fn open() -> Self {
+        Self {
+            scan: ScanSource::spawn(),
+            saved: flipper_sys::wifi::saved_watch(),
+            details: None,
+            write: None,
+        }
+    }
+}
 
 /// The page's rows, as Slint's own struct.
 pub fn row_model(rows: &[Row]) -> slint::ModelRc<flipper_ui::ui::WifiRow> {
@@ -135,6 +171,7 @@ impl crate::panel::Shell {
         if self.router.at() != Screen::Wifi {
             return;
         }
+        self.wifi_reads();
         let spin = (started.elapsed().as_millis() / timing::SPIN_FRAME_MS.max(1) as u128) as i32
             % flipper_ui::theme::metric::SPIN_FRAMES;
         let outcomes = self.wifi_page.tick(&self.net_now, spin);
@@ -142,5 +179,62 @@ impl crate::panel::Shell {
         if self.wifi_page.take_dirty() {
             bind(&self.screen, &self.wifi_page.view(&self.net_now, self.press.row_pressed()));
         }
+    }
+
+    /// Hand the page what landed: the two pollers' news, a profile's settings,
+    /// and the result of a write. Asked both pollers, so neither keeps a change
+    /// back until the other moves.
+    fn wifi_reads(&mut self) {
+        let Some(feeds) = self.wifi_feeds.as_mut() else { return };
+        let scan = feeds.scan.take_dirty();
+        let saved = feeds.saved.take_dirty();
+        if scan || saved {
+            self.wifi_page.feed(feeds.scan.get(), feeds.saved.get());
+        }
+        if let Some((name, job)) = &feeds.details {
+            match job.poll() {
+                Poll::Ready(details) => {
+                    self.wifi_page.details(name, details);
+                    feeds.details = None;
+                }
+                Poll::Pending => {}
+                Poll::Lost => feeds.details = None,
+            }
+        }
+        if let Some(job) = &feeds.write {
+            let landed = match job.poll() {
+                Poll::Ready(result) => Some(result),
+                Poll::Pending => return,
+                Poll::Lost => None,
+            };
+            feeds.write = None;
+            match landed {
+                Some(result) => {
+                    let outcomes = self.wifi_page.wrote(result);
+                    self.run_all(outcomes);
+                }
+                None => self.wifi_page.write_lost(),
+            }
+        }
+    }
+
+    /// Read one profile's settings for the page.
+    pub(crate) fn wifi_details(&mut self, name: String) {
+        if let Some(feeds) = self.wifi_feeds.as_mut() {
+            let read = name.clone();
+            feeds.details =
+                Some((name, Job::once("wifi-details", move || flipper_sys::wifi::details(&read))));
+        }
+    }
+
+    /// Run a write the page asked for and the shell allowed.
+    pub(crate) fn wifi_write(&mut self, write: Write) {
+        let Some(feeds) = self.wifi_feeds.as_mut() else { return };
+        self.wifi_page.run(&write);
+        feeds.write = Some(Job::once("wifi-op", move || match write {
+            Write::Join { name, password, .. } => flipper_sys::wifi::connect(&name, &password),
+            Write::Disconnect(name) => flipper_sys::wifi::disconnect(&name),
+            Write::Forget(name) => flipper_sys::wifi::forget(&name),
+        }));
     }
 }

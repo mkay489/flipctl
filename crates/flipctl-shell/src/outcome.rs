@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use flipper_ui::theme::timing;
 use flipper_ui::ui::Screen;
-use flipper_vmodel::screen::{Effect, Outcome};
+use flipper_vmodel::screen::{Effect, Fetch, Outcome};
 
 use crate::dialog::{Dialog, DialogAct, KbFor, DIALOG_MAX_LINES, DIALOG_TEXT_W, KB_WARNING_W};
 use crate::panel::Shell;
@@ -67,6 +67,7 @@ impl Shell {
             Outcome::Ask(ask) => self.ask(ask),
             Outcome::Moved => self.show_detail(),
             Outcome::Do(effect) => self.perform(effect),
+            Outcome::Fetch(Fetch::WifiDetails(name)) => self.wifi_details(name),
         }
     }
 
@@ -93,8 +94,8 @@ impl Shell {
         }
         match effect {
             Effect::WifiRadio(on) => self.net.set_wifi_enabled(on),
-            Effect::WifiAutojoin { name, on } => flipper_vmodel::wifi::set_autoconnect(&name, on),
-            Effect::Wifi(write) => self.wifi_page.run(write),
+            Effect::WifiAutojoin { name, on } => flipper_sys::wifi::set_autoconnect(&name, on),
+            Effect::Wifi(write) => self.wifi_write(write),
             Effect::Airplane(on) => {
                 self.net.set_airplane(on);
                 // Back on, every modem starts its search afresh.

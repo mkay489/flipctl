@@ -173,6 +173,8 @@ pub(crate) struct Shell {
     pub(crate) boot_screen: crate::screens::BootScreen,
     pub(crate) keyboard: crate::dialog::Keyboard,
     pub(crate) wifi_page: flipper_vmodel::wifi_page::Page,
+    /// What the Wi-Fi page reads, while it is open.
+    pub(crate) wifi_feeds: Option<crate::wifi::Feeds>,
     #[cfg(feature = "wayland")]
     pub(crate) hosting: crate::hosted::Hosting,
     pub(crate) usb: crate::dialog::UsbAsk,
@@ -369,6 +371,7 @@ impl Shell {
                 cursor_shown: false,
             },
             wifi_page: flipper_vmodel::wifi_page::Page::default(),
+            wifi_feeds: None,
             #[cfg(feature = "wayland")]
             hosting: Hosting {
                 perflog: std::env::var_os("FLIPCTL_PERFLOG").is_some(),

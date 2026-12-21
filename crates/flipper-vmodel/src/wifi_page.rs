@@ -1,5 +1,10 @@
-//! The Wi-Fi page's view model: where the cursor is, what is polling for it,
+//! The Wi-Fi page's view model: where the cursor is, what was last read for it,
 //! whichever modal is over it and the nmcli write that is out.
+//!
+//! It reads nothing itself. The shell polls the scan and the saved profiles while
+//! the page is open and hands them to `feed`, reads a profile's settings when the
+//! page asks with `Fetch::WifiDetails` and hands them to `details`, and runs each
+//! write the page asks for and hands its result to `wrote`.
 //!
 //! The rows and every measurement they need are in `wifi`. What is here is the
 //! state machine over them: keys in, `Outcome`s and a `WifiView` out. Nothing here
@@ -7,41 +12,17 @@
 
 use std::time::{Duration, Instant};
 
-use crate::screen::{Effect, Outcome};
+use crate::screen::{Effect, Fetch, Outcome};
 use crate::wifi::{
     detail_layout, detail_rows, ensure_visible, fit_password, keep_row_visible, next_selectable,
-    one_line, page_rows, reason, saved_content_h, saved_layout, saved_match, saved_names,
-    saved_rows, selectable, visible_layout, visible_rows, whole, Act, DetailAct, DetailRow,
-    DetailView, Details, Layout, NetRow, Row, Saved, ScanSource, SAVED_TAB, VISIBLE_TAB,
+    one_line, page_rows, reason, saved_content_h, saved_layout, saved_names, saved_rows,
+    selectable, visible_layout, visible_rows, whole, Act, DetailAct, DetailRow, DetailView,
+    Details, Layout, NetRow, Row, Saved, Scan, SAVED_TAB, VISIBLE_TAB,
 };
 use flipper_gfx::key::{FlipperKey, KeyEvent};
 use flipper_gfx::theme::{metric, timing};
-use flipper_sys::job::{Job, Poll};
 use flipper_sys::net::Net;
-use flipper_sys::watch::Watch;
-
-/// The page's pollers, running only while the page is open.
-///
-/// Dropping this is the prototype's `exit()`: both threads stop, and with them
-/// every `nmcli` this screen was costing.
-pub struct Live {
-    pub scan: ScanSource,
-    pub saved: Watch<Option<Vec<Saved>>>,
-}
-
-impl Live {
-    pub fn open() -> Self {
-        Self { scan: ScanSource::spawn(), saved: crate::wifi::saved_watch() }
-    }
-
-    /// Whether either poller has something new. Both are asked, so neither
-    /// keeps a change back until the other moves.
-    pub fn take_dirty(&self) -> bool {
-        let scan = self.scan.take_dirty();
-        let saved = self.saved.take_dirty();
-        scan || saved
-    }
-}
+use flipper_sys::wifi::saved_match;
 
 /// One of the two list modals: where the cursor is and what is scrolled away.
 #[derive(Default)]
@@ -63,8 +44,6 @@ pub struct Detail {
     /// Pixels scrolled off the top.
     pub scroll: i32,
     pub details: Option<Details>,
-    /// The read, while it is out.
-    pub read: Option<Job<Details>>,
     /// Whether this profile is the live connection, which is what puts
     /// Disconnect at the top of it.
     pub active: bool,
@@ -73,16 +52,14 @@ pub struct Detail {
 }
 
 impl Detail {
-    /// Open it, and start the read.
+    /// Open it, with nothing read yet: whoever opens it asks for the read.
     pub fn open(name: &str, title: &str, active: bool) -> Self {
-        let read = name.to_string();
         Self {
             name: name.to_string(),
             title: title.to_string(),
             selected: 0,
             scroll: 0,
             details: None,
-            read: Some(Job::once("wifi-details", move || crate::wifi::details(&read))),
             active,
             reveal: false,
         }
@@ -148,12 +125,15 @@ pub enum Write {
 /// The Wi-Fi page.
 pub struct Page {
     pub selected: i32,
-    /// The pollers, held while the page is open and dropped when it is left.
-    pub live: Option<Live>,
+    open: bool,
+    /// The scan list and the saved profiles as last read; the profiles are None
+    /// until their first read lands.
+    scan: Scan,
+    saved: Option<Vec<Saved>>,
     pub modal: Modal,
     dirty: bool,
-    /// The nmcli write that is out, and what its failure means.
-    op: Option<(Op, Job<Result<(), String>>)>,
+    /// What the nmcli write that is out means if it fails.
+    op: Option<Op>,
     /// A pill at the foot of the open modal, and when it goes.
     toast: Option<(String, Instant)>,
     spin: i32,
@@ -163,7 +143,9 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             selected: 0,
-            live: None,
+            open: false,
+            scan: Scan::default(),
+            saved: None,
             modal: Modal::None,
             dirty: false,
             op: None,
@@ -176,17 +158,11 @@ impl Default for Page {
 const TOAST: Duration = Duration::from_millis(timing::TOAST_MS as u64);
 
 impl Page {
-    /// Open the page, with its two pollers. They start here and stop when the
-    /// page is left, which is what wifi.js's enter() and exit() do: a scan list and
-    /// the saved profiles are several nmcli processes a minute between them, and
-    /// nothing else on the device wants either.
+    /// Open the page, with nothing read yet.
     pub fn open(&mut self) {
-        self.open_over(Live::open());
-    }
-
-    /// Open the page over pollers already made, as a test does.
-    pub fn open_over(&mut self, live: Live) {
-        self.live = Some(live);
+        self.open = true;
+        self.scan = Scan::default();
+        self.saved = None;
         self.selected = 0;
         self.modal = Modal::None;
         self.toast = None;
@@ -197,14 +173,32 @@ impl Page {
     /// was polling. The command itself carries on -- nmcli is not ours to stop --
     /// but a result nobody is looking at must not sit here blocking the next one.
     pub fn close(&mut self) {
-        self.live = None;
+        self.open = false;
         self.op = None;
         self.toast = None;
         self.modal = Modal::None;
     }
 
     pub fn is_open(&self) -> bool {
-        self.live.is_some()
+        self.open
+    }
+
+    /// The scan list and the saved profiles as last read.
+    pub fn feed(&mut self, scan: Scan, saved: Option<Vec<Saved>>) {
+        self.scan = scan;
+        self.saved = saved;
+        self.dirty = true;
+    }
+
+    /// One profile's settings arrived, for the settings modal if it is still the
+    /// one open.
+    pub fn details(&mut self, name: &str, details: Details) {
+        if let Modal::Details(d) = &mut self.modal {
+            if d.name == name {
+                d.details = Some(details);
+                self.dirty = true;
+            }
+        }
     }
 
     /// Draw it again on the next frame, as when it comes back from the keyboard.
@@ -214,8 +208,7 @@ impl Page {
 
     /// Whether anything changed that the frame has not shown.
     pub fn take_dirty(&mut self) -> bool {
-        let live = self.live.as_ref().is_some_and(Live::take_dirty);
-        std::mem::take(&mut self.dirty) || live
+        std::mem::take(&mut self.dirty)
     }
 
     /// The page owns its keys, and a modal over it owns them first: the
@@ -271,9 +264,12 @@ impl Page {
                     }
                     FlipperKey::Ok | FlipperKey::Run => {
                         next = match act {
-                            Some(Act::Connected) => Some(Modal::Details(Box::new(Detail::open(
-                                &net.ssid, &net.ssid, true,
-                            )))),
+                            Some(Act::Connected) => {
+                                out.push(Outcome::Fetch(Fetch::WifiDetails(net.ssid.clone())));
+                                Some(Modal::Details(Box::new(Detail::open(
+                                    &net.ssid, &net.ssid, true,
+                                ))))
+                            }
                             Some(Act::Visible) => Some(Modal::Visible(List::default())),
                             Some(Act::Saved) => Some(Modal::Saved(List::default())),
                             // wifi.js has no flow behind the hidden-network
@@ -301,7 +297,7 @@ impl Page {
                 }
             }
             Modal::Visible(list) => {
-                let scan = self.live.as_ref().map(|l| l.scan.get()).unwrap_or_default();
+                let scan = &self.scan;
                 let count = scan.networks.len() as i32;
                 let layout = visible_layout(scan.ready, count);
                 match event.key {
@@ -326,8 +322,8 @@ impl Page {
                 }
             }
             Modal::Saved(list) => {
-                let saved = self.live.as_ref().and_then(|l| l.saved.get());
-                let names = saved_names(saved.as_deref().unwrap_or(&[]));
+                let saved = self.saved.as_deref();
+                let names = saved_names(saved.unwrap_or(&[]));
                 let count = names.len() as i32;
                 let layout = saved_layout(&names);
                 match event.key {
@@ -426,8 +422,8 @@ impl Page {
         let mut next: Option<Modal> = None;
         match &mut self.modal {
             Modal::Visible(list) => {
-                let scan = self.live.as_ref().map(|l| l.scan.get()).unwrap_or_default();
-                let saved = self.live.as_ref().and_then(|l| l.saved.get()).unwrap_or_default();
+                let scan = &self.scan;
+                let saved = self.saved.clone().unwrap_or_default();
                 if let Some(picked) = scan.networks.get(list.selected as usize) {
                     let ssid = picked.ssid.clone();
                     if net.wifi_connected && net.ssid == ssid {
@@ -464,10 +460,11 @@ impl Page {
             // from the settings is back to the page, which is what
             // wifi.js does here.
             Modal::Saved(list) => {
-                let saved = self.live.as_ref().and_then(|l| l.saved.get()).unwrap_or_default();
+                let saved = self.saved.clone().unwrap_or_default();
                 if let Some(profile) = saved.get(list.selected as usize) {
                     let title = if profile.ssid.is_empty() { &profile.name } else { &profile.ssid };
                     let active = net.wifi_connected && net.ssid == profile.name;
+                    out.push(Outcome::Fetch(Fetch::WifiDetails(profile.name.clone())));
                     next =
                         Some(Modal::Details(Box::new(Detail::open(&profile.name, title, active))));
                 }
@@ -523,20 +520,61 @@ impl Page {
         }))
     }
 
-    /// Run a write the shell has allowed.
-    pub fn run(&mut self, write: Write) {
-        let (op, job) = match write {
-            Write::Join { name, password, op } => {
-                (op, Job::once("wifi-op", move || crate::wifi::connect(&name, &password)))
+    /// A write the shell has allowed is out. What its failure would mean is
+    /// kept until `wrote` brings the result.
+    pub fn run(&mut self, write: &Write) {
+        self.op = Some(match write {
+            Write::Join { op, .. } => op.clone(),
+            Write::Disconnect(_) | Write::Forget(_) => Op::Profile,
+        });
+        self.dirty = true;
+    }
+
+    /// The write that was out is lost without an answer: its thread is gone.
+    pub fn write_lost(&mut self) {
+        self.op = None;
+        self.dirty = true;
+    }
+
+    /// The write that was out landed. What its failure means depends on what was
+    /// asked for, which is why the op was kept.
+    pub fn wrote(&mut self, result: Result<(), String>) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        let Some(op) = self.op.take() else { return out };
+        match result {
+            // Joined, left or deleted. Either way the modal was about a state
+            // that has just changed, so it closes and the page behind it reports
+            // the new one; the next read picks the rest up.
+            Ok(()) => self.modal = Modal::None,
+            Err(e) => {
+                eprintln!("wifi           {e}");
+                match &op {
+                    // The saved passphrase is not the right one any more, or the
+                    // one just typed was wrong. Either way the keyboard comes
+                    // back with nmcli's own reason on it.
+                    Op::JoinSaved(ssid) | Op::JoinKeyed(ssid) => {
+                        out.push(Outcome::Passphrase {
+                            ssid: ssid.clone(),
+                            error: reason(&e),
+                            whole: whole(&e),
+                        });
+                    }
+                    // An open network has no passphrase to ask for, so there is
+                    // nowhere to go but back to the list.
+                    Op::JoinOpen => {
+                        self.toast = Some(("Connection failed".into(), Instant::now() + TOAST));
+                    }
+                    Op::Profile => {
+                        self.toast = Some((
+                            one_line(&e, metric::WIFI_MODAL_W - 2 * metric::WIFI_TOAST_PAD),
+                            Instant::now() + TOAST,
+                        ));
+                    }
+                }
             }
-            Write::Disconnect(name) => {
-                (Op::Profile, Job::once("wifi-op", move || crate::wifi::disconnect(&name)))
-            }
-            Write::Forget(name) => {
-                (Op::Profile, Job::once("wifi-op", move || crate::wifi::forget(&name)))
-            }
-        };
-        self.op = Some((op, job));
+        }
+        self.dirty = true;
+        out
     }
 
     /// The radios moved. The settings modal puts Disconnect at the top only for
@@ -548,68 +586,9 @@ impl Page {
         self.dirty = true;
     }
 
-    /// What landed since the last frame, and the spinner at `spin`.
+    /// The toast's time, the spinner at `spin`, and the cursor kept on a row.
     pub fn tick(&mut self, net: &Net, spin: i32) -> Vec<Outcome> {
-        let mut out = Vec::new();
-        // A profile's settings arrived.
-        if let Modal::Details(d) = &mut self.modal {
-            if let Some(read) = d.read.as_ref() {
-                match read.poll() {
-                    Poll::Ready(details) => {
-                        d.details = Some(details);
-                        d.read = None;
-                        self.dirty = true;
-                    }
-                    Poll::Pending => {}
-                    Poll::Lost => d.read = None,
-                }
-            }
-        }
-
-        // A write landed. What its failure means depends on what was asked
-        // for, which is why the op is remembered alongside the job.
-        if let Some((op, job)) = self.op.take() {
-            match job.poll() {
-                // Joined, left or deleted. Either way the modal was about a
-                // state that has just changed, so it closes and the page behind
-                // it reports the new one; its own poller picks the rest up.
-                Poll::Ready(Ok(())) => {
-                    self.modal = Modal::None;
-                    self.dirty = true;
-                }
-                Poll::Ready(Err(e)) => {
-                    eprintln!("wifi           {e}");
-                    match &op {
-                        // The saved passphrase is not the right one any more,
-                        // or the one just typed was wrong. Either way the
-                        // keyboard comes back with nmcli's own reason on it.
-                        Op::JoinSaved(ssid) | Op::JoinKeyed(ssid) => {
-                            out.push(Outcome::Passphrase {
-                                ssid: ssid.clone(),
-                                error: reason(&e),
-                                whole: whole(&e),
-                            });
-                        }
-                        // An open network has no passphrase to ask for, so
-                        // there is nowhere to go but back to the list.
-                        Op::JoinOpen => {
-                            self.toast = Some(("Connection failed".into(), Instant::now() + TOAST));
-                        }
-                        Op::Profile => {
-                            self.toast = Some((
-                                one_line(&e, metric::WIFI_MODAL_W - 2 * metric::WIFI_TOAST_PAD),
-                                Instant::now() + TOAST,
-                            ));
-                        }
-                    }
-                    self.dirty = true;
-                }
-                // Still out: put it back and look again next frame.
-                Poll::Pending => self.op = Some((op, job)),
-                Poll::Lost => {}
-            }
-        }
-
+        let out = Vec::new();
         if self.toast.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.toast = None;
             self.dirty = true;
@@ -620,7 +599,7 @@ impl Page {
         // it did.
         let waiting = self.op.is_some()
             || match &self.modal {
-                Modal::Visible(_) => !self.live.as_ref().is_some_and(|l| l.scan.get().ready),
+                Modal::Visible(_) => !self.scan.ready,
                 Modal::Details(d) => d.loading(),
                 _ => false,
             };
@@ -657,7 +636,7 @@ impl Page {
         view.modal = match &self.modal {
             Modal::None => None,
             Modal::Visible(list) => {
-                let scan = self.live.as_ref().map(|l| l.scan.get()).unwrap_or_default();
+                let scan = &self.scan;
                 let count = scan.networks.len() as i32;
                 let layout = visible_layout(scan.ready, count);
                 let needs_scroll = count > layout.visible;
@@ -692,8 +671,8 @@ impl Page {
                 })
             }
             Modal::Saved(list) => {
-                let saved = self.live.as_ref().and_then(|l| l.saved.get());
-                let names = saved_names(saved.as_deref().unwrap_or_default());
+                let saved = self.saved.as_deref();
+                let names = saved_names(saved.unwrap_or_default());
                 let count = names.len() as i32;
                 let layout = saved_layout(&names);
                 let content = saved_content_h(count);
@@ -803,13 +782,9 @@ mod tests {
     }
 
     fn open(networks: Vec<Network>, profiles: Vec<Saved>) -> Page {
-        let scan = ScanSource::fixed(Scan { ready: true, networks });
-        let fixed = Some(profiles);
-        let held = fixed.clone();
-        let saved =
-            Watch::spawn("watch-wifi-saved", Duration::from_secs(60), fixed, move || held.clone());
         let mut page = Page::default();
-        page.open_over(Live { scan, saved });
+        page.open();
+        page.feed(Scan { ready: true, networks }, Some(profiles));
         page
     }
 
@@ -961,5 +936,42 @@ mod tests {
         assert!(page.key(press(FlipperKey::Back), &net).is_empty());
         assert!(page.is_open());
         assert!(page.view(&net, false).modal.is_none());
+    }
+
+    #[test]
+    fn a_saved_profile_asks_for_its_settings_and_takes_them() {
+        let mut page = open(vec![], vec![saved("Home")]);
+        let net = on();
+        page.selected = 4;
+        page.key(press(FlipperKey::Ok), &net);
+        assert!(matches!(page.modal, Modal::Saved(_)));
+        assert_eq!(page.act(&net), vec![Outcome::Fetch(Fetch::WifiDetails("Home".into()))]);
+        let Modal::Details(d) = &page.modal else { panic!("no settings modal") };
+        assert!(d.loading());
+        // A read for another profile is not this one's.
+        page.details("Office", Details { name: "Office".into(), ..Default::default() });
+        let Modal::Details(d) = &page.modal else { panic!("no settings modal") };
+        assert!(d.loading());
+        page.details("Home", Details { name: "Home".into(), ..Default::default() });
+        let Modal::Details(d) = &page.modal else { panic!("no settings modal") };
+        assert!(!d.loading());
+    }
+
+    #[test]
+    fn a_failed_saved_join_asks_for_the_passphrase_again() {
+        let mut page = open(vec![network("Home", "WPA2")], vec![saved("Home")]);
+        let net = on();
+        visible(&mut page, &net, 0);
+        page.key(press(FlipperKey::Ok), &net);
+        let out = page.act(&net);
+        let [Outcome::Do(Effect::Wifi(write))] = out.as_slice() else { panic!("{out:?}") };
+        page.run(write);
+        let again = page.wrote(Err("Error: Secrets were required, but not provided.".into()));
+        assert!(
+            matches!(again.as_slice(), [Outcome::Passphrase { ssid, .. }] if ssid == "Home"),
+            "{again:?}"
+        );
+        // Answered once: a second result for the same write means nothing.
+        assert!(page.wrote(Ok(())).is_empty());
     }
 }

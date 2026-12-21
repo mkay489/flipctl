@@ -690,6 +690,10 @@ impl Shell {
         {
             self.wifi_page.close();
         }
+        // Its reads are the page's, gone with it however it was left.
+        if !self.wifi_page.is_open() {
+            self.wifi_feeds = None;
+        }
 
         // A modem came, went, or its entry says something new.
         self.modem_rows_tick();

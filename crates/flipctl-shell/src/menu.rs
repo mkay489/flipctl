@@ -302,6 +302,7 @@ impl crate::panel::Shell {
     /// nothing else on the device wants either.
     fn open_wifi(&mut self) {
         self.wifi_page.open();
+        self.wifi_feeds = Some(crate::wifi::Feeds::open());
         self.menu.leave();
         let trail = self.menu.crumb("Wi-Fi");
         self.screen.set_breadcrumb(trail.as_str().into());

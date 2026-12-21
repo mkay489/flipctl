@@ -40,6 +40,16 @@ pub enum Outcome {
     Moved,
     /// Something the machine has to do.
     Do(Effect),
+    /// Something to read off the loop. The answer comes back to the view model
+    /// that asked, through a method of its own.
+    Fetch(Fetch),
+}
+
+/// A slow read a view model asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fetch {
+    /// One saved Wi-Fi profile's settings, by its connection name.
+    WifiDetails(String),
 }
 
 /// A screen to go to.

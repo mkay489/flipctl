@@ -34,5 +34,6 @@ pub mod update;
 pub mod usb_pd;
 pub mod wake;
 pub mod watch;
+pub mod wifi;
 
 pub use status::{Ethernet, Status, StatusSource};
