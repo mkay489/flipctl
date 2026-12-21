@@ -366,7 +366,7 @@ impl crate::panel::Shell {
                     self.ask_usb_power(port);
                 }
                 // The Settings row shows the set on offer.
-                if self.screen.get_screen() == Screen::Menu {
+                if self.router.at() == Screen::Menu {
                     menu::apply_menu(&self.screen, self.nav.stack.last().unwrap().0, &self.net_now);
                 }
             }
@@ -429,8 +429,8 @@ impl crate::panel::Shell {
             asked.typed(typed.as_deref());
             self.keyboard.input = None;
             self.press.cancel();
-            if self.screen.get_screen() == Screen::TextInput {
-                self.screen.set_screen(over);
+            if self.router.at() == Screen::TextInput {
+                self.router.show(&self.screen, over);
             }
             self.hosting.wl_fresh = true;
             self.window.request_redraw();
@@ -439,7 +439,7 @@ impl crate::panel::Shell {
 
     /// The text-input screen, redrawn when its cells moved.
     pub(crate) fn text_input_tick(&mut self) {
-        if self.screen.get_screen() == Screen::TextInput {
+        if self.router.at() == Screen::TextInput {
             if let Some(input) = self.keyboard.input.as_mut() {
                 let cursor_on = input.cursor_visible();
                 if input.animating() || cursor_on != self.keyboard.cursor_shown {
@@ -461,7 +461,7 @@ impl crate::panel::Shell {
     pub(crate) fn pad_tick(&mut self) {
         while let Some(touch) = self.pad.as_mut().and_then(flipper_ui::evdev::TouchpadSource::poll)
         {
-            if self.screen.get_screen() != Screen::TextInput {
+            if self.router.at() != Screen::TextInput {
                 continue;
             }
             let Some(input) = self.keyboard.input.as_mut() else { continue };
@@ -611,7 +611,7 @@ impl crate::panel::Shell {
                     }
                     self.keyboard.input = None;
                     self.press.cancel();
-                    self.screen.set_screen(Screen::Boot);
+                    self.router.show(&self.screen, Screen::Boot);
                 }
                 // A passphrase. Joining takes as long as it takes, so the
                 // page comes back with the spinner over its list rather
@@ -632,7 +632,7 @@ impl crate::panel::Shell {
                     self.keyboard.input = None;
                     self.press.cancel();
                     self.wifi_page.dirty = true;
-                    self.screen.set_screen(Screen::Wifi);
+                    self.router.show(&self.screen, Screen::Wifi);
                 }
                 #[cfg(feature = "wayland")]
                 (Some(_), KbFor::App { .. }) => {}
@@ -797,7 +797,7 @@ impl crate::panel::Shell {
                             self.deck.recents.close(&entry.name);
                         }
                     }
-                    self.screen.set_screen(self.deck.launched_from);
+                    self.router.show(&self.screen, self.deck.launched_from);
                 }
             }
         } else if d.act == DialogAct::ForceUpdate {
@@ -835,7 +835,7 @@ impl crate::panel::Shell {
                             m.page = flipper_ui::modem::Page::Main;
                             let trail = menu::crumb(&self.nav.stack, menu::Detail::Modem.title());
                             self.screen.set_breadcrumb(trail.as_str().into());
-                            self.screen.set_screen(Screen::Modem);
+                            self.router.show(&self.screen, Screen::Modem);
                         }
                         Err(e) => eprintln!("modem          sim switch: {e}"),
                     }
@@ -967,7 +967,7 @@ impl crate::panel::Shell {
                                 self.mgr.selected,
                                 self.mgr.scroll,
                             );
-                            self.screen.set_screen(Screen::Manager);
+                            self.router.show(&self.screen, Screen::Manager);
                             // The list it returns to is one row shorter,
                             // which is evidence but not an answer: the
                             // dialog says which app went, then goes.
