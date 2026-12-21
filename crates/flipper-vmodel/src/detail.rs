@@ -1248,10 +1248,8 @@ impl Live {
                 sysinfo::battery,
             )),
             // Opened from a menu row this is `Live::modem` with that row's
-            // modem. Opened by name, the first modem.
-            Detail::Modem => Live::modem(
-                crate::menu::Nav::default().modem_key(&crate::menu::System { apps: false }),
-            ),
+            // modem. Opened by name, the first modem, which an empty key means.
+            Detail::Modem => Live::modem(String::new()),
             Detail::Update => Live::Update(UpdateScreen::open()),
             Detail::Profile => Live::Profile(Box::new(ProfileScreen::open())),
             Detail::Revisions => Live::Revisions(sysinfo::install()),

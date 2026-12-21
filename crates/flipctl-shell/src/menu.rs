@@ -58,6 +58,82 @@ pub fn machine() -> System {
     System { apps: can_host_apps() }
 }
 
+/// The machine this runs on.
+pub struct System {
+    /// Apps can be hosted: the compositor is the shell's to know about.
+    pub apps: bool,
+}
+
+impl Machine for System {
+    fn boot(&self) -> bool {
+        flipper_sys::boot::available()
+    }
+    fn apps(&self) -> bool {
+        self.apps
+    }
+    fn flipctl2(&self) -> bool {
+        flipper_sys::old_flipctl_loader::available()
+    }
+    fn leds(&self) -> bool {
+        flipper_sys::leds::available()
+    }
+    fn debug(&self) -> bool {
+        flipper_sys::settings::debug_mode()
+    }
+    /// Read once.
+    fn profile_kind(&self) -> &'static str {
+        static KIND: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        KIND.get_or_init(|| {
+            flipper_sys::boot::icon_key(&flipper_sys::sysinfo::booted_profile(), "")
+        })
+    }
+    /// Held between calls: the rows are asked for on every pass of the render
+    /// loop, and each answer is a copy of every modem and a walk of
+    /// /sys/class/rfkill. Worked out again when ModemManager says something new,
+    /// and otherwise once a second for the radio switch, as the status bar reads
+    /// sysfs.
+    fn modems(&self) -> Vec<flipper_vmodel::modem::Entry> {
+        type Held = Option<(u64, std::time::Instant, Vec<flipper_vmodel::modem::Entry>)>;
+        thread_local! {
+            static HELD: std::cell::RefCell<Held> = const { std::cell::RefCell::new(None) };
+        }
+        let generation = flipper_sys::modem_manager::generation();
+        HELD.with_borrow_mut(|held| match held {
+            Some((at, read, entries))
+                if *at == generation && read.elapsed() < std::time::Duration::from_secs(1) =>
+            {
+                entries.clone()
+            }
+            _ => {
+                let entries = flipper_vmodel::modem::entries(
+                    &flipper_sys::modem_manager::modems(),
+                    flipper_sys::modem_manager::m2_blocked(),
+                );
+                *held = Some((generation, std::time::Instant::now(), entries.clone()));
+                entries
+            }
+        })
+    }
+    fn ethernet(&self) -> flipper_sys::Ethernet {
+        flipper_sys::status::ethernet()
+    }
+    fn usb_power(&self) -> String {
+        flipper_sys::usb_pd::Port::read()
+            .filter(|p| p.powering())
+            .and_then(|p| p.sets.get(p.selected).map(|s| s.short()))
+            .unwrap_or_default()
+    }
+    fn led(&self, group: flipper_sys::leds::Group) -> Option<u8> {
+        flipper_sys::leds::read(group)
+    }
+    fn anim(&self, p: flipper_sys::net_leds::Param) -> String {
+        flipper_sys::net_leds::label(p)
+    }
+    fn anim_ends(&self, p: flipper_sys::net_leds::Param) -> (bool, bool) {
+        flipper_sys::net_leds::ends(p)
+    }
+}
+
 /// Put a menu's rows, their live statuses and its card head on the window, and
 /// its trail too when `trail`: the breadcrumb is every screen's, so it is the
 /// menu's only while the menu is showing.
