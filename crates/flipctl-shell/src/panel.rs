@@ -349,7 +349,7 @@ impl Shell {
                 labels_shown: menu::SOFT_LABELS,
                 head_card: false,
             },
-            modal: Modal { dialog: None, notice: None, shown: (false, None) },
+            modal: Modal::default(),
             detail_page: detail::Page { dirty: true, ..Default::default() },
             deps_view: DepsView {
                 stage: None,

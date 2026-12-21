@@ -55,6 +55,9 @@ impl Shell {
                 self.press.soft(key, slot, Instant::now() + self.flash)
             }
             Outcome::FlashTab(slot) => self.press.only(slot, Instant::now() + self.flash),
+            Outcome::FlashButton(key, slot) => {
+                self.press.button(key, slot, Instant::now() + self.flash)
+            }
             Outcome::Open(place) => self.open(place),
             Outcome::Card(title) => {
                 self.deck.recents.open(title, flipper_ui::switcher::Kind::Screen)

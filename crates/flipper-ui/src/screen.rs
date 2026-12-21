@@ -28,6 +28,8 @@ pub enum Outcome {
     FlashSoft(FlipperKey, usize),
     /// Flash soft key `slot` for a change already made: nothing waits on it.
     FlashTab(usize),
+    /// Show the press on a dialog's button `slot`, and answer it once drawn.
+    FlashButton(FlipperKey, usize),
     /// Go to another screen.
     Open(Place),
     /// A place the switcher keeps a card for was opened.

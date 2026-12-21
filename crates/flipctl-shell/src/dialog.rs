@@ -230,36 +230,8 @@ pub(crate) fn dialog_wrap(apt: &[String]) -> Vec<String> {
     lines
 }
 
-/// The blocking dialog, when one is open. `right` is what the run key does; the
-/// left key always just closes.
-pub(crate) struct Dialog {
-    pub(crate) lines: Vec<String>,
-    pub(crate) left: &'static str,
-    pub(crate) right: &'static str,
-    pub(crate) act: DialogAct,
-}
-
-/// What the dialog's right button does. Only one dialog has one so far: the
-/// airplane block, whose "Turn Off" clears airplane mode and then proceeds to
-/// the row that was blocked.
-#[derive(PartialEq)]
-pub(crate) enum DialogAct {
-    None,
-    /// No buttons drawn, Back closes it (the Not implemented stub). The opening row's icon.
-    Notice(i32),
-    ClearAirplane,
-    InstallDeps,
-    /// Remove the app at this index of the list, once the person has said so.
-    Uninstall(usize),
-    /// Fetch the catalogue entry at this index, and whatever it needs with it.
-    Install(usize),
-    /// Put back the build the last profile update kept.
-    Rollback,
-    /// Update a modified profile, losing its changes outside /etc.
-    ForceUpdate,
-    /// Move the M.2 modem to the other SIM card and restart it.
-    SimSwitch,
-}
+#[cfg(feature = "device")]
+pub use flipper_ui::dialog::{Dialog, DialogAct, Modal};
 
 /// What the keyboard is collecting. A profile's new name is checked as it is
 /// typed, and the line under the field says why it is refused; a passphrase is
@@ -278,23 +250,6 @@ pub(crate) enum KbFor {
         asked: flipper_ui::ipc::Pending,
         over: flipper_ui::ui::Screen,
     },
-}
-
-/// A dialog as it was handed to the window: its lines and its two buttons.
-pub(crate) type Shown = (Vec<String>, &'static str, &'static str);
-
-/// The dialog over the screen, if any, and what was last handed to the window.
-pub(crate) struct Modal {
-    pub(crate) dialog: Option<Dialog>,
-    /// A dialog that only reports, and when it closes by itself: the lines it was
-    /// opened with, so a different dialog shown since is never the one closed.
-    pub(crate) notice: Option<(Vec<String>, std::time::Instant)>,
-    /// What was last pushed to the window, so an unchanged dialog is not pushed
-    /// again. See the note at the push site.
-    /// The dialog as it was last handed over, plus whether anything is covering
-    /// it: the switcher's cards, or an app in front. Both hide the question
-    /// without answering it, and uncovering has to bring it back.
-    pub(crate) shown: (bool, Option<Shown>),
 }
 
 /// The on-screen keyboard, and what it is collecting for.
@@ -480,65 +435,15 @@ impl crate::panel::Shell {
 
     /// The dialog, the notice and the USB-C question, as the panel shows them.
     pub(crate) fn dialog_view_tick(&mut self) {
-        if self.modal.notice.as_ref().is_some_and(|(_, until)| Instant::now() >= *until)
-            && !self.press.showing()
-        {
-            if let Some((lines, _)) = self.modal.notice.take() {
-                if self.modal.dialog.as_ref().is_some_and(|d| d.lines == lines) {
-                    self.modal.dialog = None;
-                }
-            }
-        }
-        // Only when the dialog actually changed.
-        //
-        // Handing Slint a freshly built model is a change even when its contents
-        // are identical, so doing this every iteration marked the whole window
-        // dirty every iteration and the panel repainted forever. On a static
-        // screen that pinned the remote view at its frame cap and kept the SPI
-        // bus busy for nothing. Setting a scalar property to the same value is
-        // free, because Slint compares it; a model is not.
-        // The switcher is part of the key: a dialog does not draw over the cards,
-        // and closing the switcher has to put it back, which means the comparison
-        // has to notice the switcher opening and closing.
-        let covered = self.deck.switcher.is_some();
-        let dialog_key = (
-            covered,
-            self.modal
-                .dialog
-                .as_ref()
-                .filter(|_| !covered)
-                .map(|d| (d.lines.clone(), d.left, d.right)),
-        );
-        if dialog_key != self.modal.shown {
-            self.modal.shown = dialog_key;
-            let notice = self
-                .modal
-                .dialog
-                .as_ref()
-                .filter(|d| !covered && matches!(d.act, DialogAct::Notice(_)));
-            self.screen.set_text_page_icon(match notice.map(|d| &d.act) {
-                Some(DialogAct::Notice(i)) => *i,
-                _ => 0,
-            });
-            self.screen.set_text_page_title(notice.map_or("", |d| d.lines[0].as_str()).into());
-            self.screen.set_text_page_body(
-                notice.and_then(|d| d.lines.get(1)).map_or("", |l| l.as_str()).into(),
-            );
-            self.screen.set_modal_lines(slint::ModelRc::new(slint::VecModel::from(
-                self.modal
-                    .dialog
-                    .as_ref()
-                    .filter(|d| !covered && !matches!(d.act, DialogAct::Notice(_)))
-                    .map(|d| {
-                        d.lines
-                            .iter()
-                            .map(|l| slint::SharedString::from(l.as_str()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
-            )));
-            self.screen.set_modal_left(self.modal.dialog.as_ref().map_or("", |d| d.left).into());
-            self.screen.set_modal_right(self.modal.dialog.as_ref().map_or("", |d| d.right).into());
+        self.modal.expire(Instant::now(), self.press.showing());
+        if let Some(view) = self.modal.view(self.deck.switcher.is_some()) {
+            let (icon, title, body) = view.notice.unwrap_or_default();
+            self.screen.set_text_page_icon(icon);
+            self.screen.set_text_page_title(title.as_str().into());
+            self.screen.set_text_page_body(body.as_str().into());
+            self.screen.set_modal_lines(crate::detail::strings(&view.lines));
+            self.screen.set_modal_left(view.left.into());
+            self.screen.set_modal_right(view.right.into());
         }
         // The USB-C question sits over any dialog, and the flash is its own.
         self.screen.set_modal_pressed_slot(if self.usb.question.is_some() {
@@ -699,39 +604,10 @@ impl crate::panel::Shell {
         Key::Taken
     }
 
-    /// A dialog owns every key while it is open, exactly as the
-    /// prototype's modal does: `handleInput` returns before the scene sees
-    /// anything. Both buttons flash for 30ms before acting.
+    /// A dialog owns every key while it is open.
     pub(crate) fn dialog_key(&mut self, event: flipper_ui::KeyEvent) -> Key {
-        match event.key {
-            // Not with no button to say so: that is a download showing its
-            // progress, and it is still running.
-            FlipperKey::Escape | FlipperKey::Back
-                if !self.modal.dialog.as_ref().unwrap().left.is_empty()
-                    || matches!(self.modal.dialog.as_ref().unwrap().act, DialogAct::Notice(_)) =>
-            {
-                self.press.button(FlipperKey::Escape, 0, Instant::now() + self.flash);
-            }
-            FlipperKey::Ok | FlipperKey::Run
-                if !self.modal.dialog.as_ref().unwrap().right.is_empty() =>
-            {
-                self.press.button(FlipperKey::Run, 4, Instant::now() + self.flash);
-            }
-            // A dialog with one button is telling you something rather than
-            // asking, and Ok is the key a person reaches for to say they
-            // have read it. It acts on the only button there is.
-            //
-            // A dialog with no buttons at all is not one of those: a
-            // download reports its progress in this frame, and Ok there
-            // would dismiss the transfer's own display while it ran.
-            FlipperKey::Ok
-                if self.modal.dialog.as_ref().unwrap().right.is_empty()
-                    && !self.modal.dialog.as_ref().unwrap().left.is_empty() =>
-            {
-                self.press.button(FlipperKey::Escape, 0, Instant::now() + self.flash);
-            }
-            _ => {}
-        }
+        let out = self.modal.key(event);
+        self.run_all(out);
         Key::Taken
     }
 

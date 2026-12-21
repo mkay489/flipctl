@@ -7,6 +7,7 @@ pub mod anim;
 pub mod apps;
 pub mod boot_menu;
 pub mod detail;
+pub mod dialog;
 pub mod dropdown;
 pub mod idle;
 pub mod keyboard;
