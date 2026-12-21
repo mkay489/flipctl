@@ -24,8 +24,37 @@ pub enum Outcome {
     /// full reason it is asked again, read over the keyboard first when it is
     /// longer than the keyboard's warning holds.
     Passphrase { ssid: String, error: String, whole: String },
+    /// Show the press on soft key `slot`, and act once it has been drawn.
+    FlashSoft(FlipperKey, usize),
+    /// Go to another screen.
+    Open(Place),
+    /// A place the switcher keeps a card for was opened.
+    Card(&'static str),
+    /// A question the shell asks.
+    Ask(Ask),
     /// Something the machine has to do.
     Do(Effect),
+}
+
+/// A screen to go to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The home screen.
+    Idle,
+    Detail(crate::menu::Detail),
+    Wifi,
+    Apps,
+    Manager,
+    Boot,
+}
+
+/// A question the shell asks, with what it knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The modem was asked for with Airplane Mode on: turn it off?
+    ClearAirplane,
+    /// Which capability set the USB-C port offers.
+    UsbPower,
 }
 
 /// Something the machine has to do, for whoever asked.
@@ -34,10 +63,29 @@ pub enum Effect {
     /// The Wi-Fi radio on or off.
     WifiRadio(bool),
     /// A profile's Auto Join.
-    WifiAutojoin { name: String, on: bool },
+    WifiAutojoin {
+        name: String,
+        on: bool,
+    },
     /// A write whose answer the Wi-Fi page waits on. Handed back to it to run
     /// once the shell allows it.
     Wifi(crate::wifi_page::Write),
+    Airplane(bool),
+    DebugMode(bool),
+    Led {
+        group: crate::leds::Group,
+        value: u8,
+    },
+    AnimStep {
+        param: crate::net_leds::Param,
+        up: bool,
+    },
+    AnimPreview(crate::net_leds::Param),
+    AnimReset,
+    Reboot,
+    Shutdown,
+    /// Hand the panel to the flipctl2 prototype.
+    Flipctl2,
 }
 
 impl Effect {
@@ -46,7 +94,15 @@ impl Effect {
     pub fn what(&self) -> Option<String> {
         use crate::wifi_page::Write;
         match self {
-            Effect::WifiRadio(_) => None,
+            Effect::WifiRadio(_) | Effect::Airplane(_) => None,
+            Effect::DebugMode(on) => Some(format!("save debug mode {on}")),
+            Effect::Led { group, value } => Some(format!("led {group:?} {value}")),
+            Effect::AnimStep { param, .. } => Some(format!("led animation {} step", param.label())),
+            Effect::AnimPreview(param) => Some(format!("led preview {}", param.label())),
+            Effect::AnimReset => Some("led animation defaults".into()),
+            Effect::Reboot => Some("reboot".into()),
+            Effect::Shutdown => Some("shutdown".into()),
+            Effect::Flipctl2 => Some("flipctl2".into()),
             Effect::WifiAutojoin { name, .. } => Some(format!("wifi autojoin {name}")),
             Effect::Wifi(Write::Join { name, .. }) => Some(format!("wifi join {name}")),
             Effect::Wifi(Write::Disconnect(name)) => Some(format!("wifi disconnect {name}")),

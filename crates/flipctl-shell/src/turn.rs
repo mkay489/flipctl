@@ -421,11 +421,7 @@ impl Shell {
             // proves the labels line up with the hardware instead of us
             // assuming it.
             let slot = FlipperKey::SOFT_ROW.iter().position(|k| *k == event.key);
-            let menu_labels = menu::menu_labels(
-                menu::rows(self.nav.stack.last().unwrap().0)
-                    .get(self.nav.selected as usize)
-                    .copied(),
-            );
+            let menu_labels = menu::menu_labels(self.menu.row(&menu::machine()));
             match slot {
                 Some(i) if menu_labels[i].is_empty() => {
                     eprintln!("key {} -> slot {i}, no label", event.key.name())
@@ -439,7 +435,7 @@ impl Shell {
                 "  handled on   screen={:?} switcher={} stack={}",
                 self.router.at(),
                 if self.deck.switcher.is_some() { "open" } else { "closed" },
-                self.nav.stack.len()
+                self.menu.stack.len()
             );
 
             // A labelled soft key must do something, or the label is a lie.
@@ -715,8 +711,7 @@ impl Shell {
             Duration::from_millis(timing::ICON_FRAME_MS as u64)
         };
         if lp.auto && lp.last_auto.elapsed() >= auto_period {
-            self.nav.selected = (self.nav.selected + 1)
-                .rem_euclid(menu::rows(self.nav.stack.last().unwrap().0).len() as i32);
+            self.menu.step(&menu::machine());
             lp.last_auto = Instant::now();
         }
 
@@ -754,8 +749,8 @@ impl Shell {
         // first frame drawn after a row lights up is frame 1. Without the reset a
         // newly selected row can land on frame 0, which is what the unselected row
         // was already showing, and the motion is missed entirely.
-        if self.nav.selected != lp.last_selected {
-            lp.last_selected = self.nav.selected;
+        if self.menu.selected != lp.last_selected {
+            lp.last_selected = self.menu.selected;
             lp.tick = 0;
             lp.icon_tick = Instant::now();
             self.screen.set_tick(lp.tick);

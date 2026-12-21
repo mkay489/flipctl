@@ -162,7 +162,9 @@ pub(crate) struct Shell {
     pub(crate) app_list: crate::apps::AppList,
     pub(crate) deck: crate::switcher::Deck,
     pub(crate) mgr: crate::apps::Manager,
-    pub(crate) nav: crate::menu::Nav,
+    /// The menus' view model.
+    pub(crate) menu: flipper_ui::menu::Nav,
+    pub(crate) nav: crate::menu::Shown,
     /// Which screen is showing: decided here, and only told to the window.
     pub(crate) router: crate::router::Router,
     pub(crate) modal: crate::dialog::Modal,
@@ -352,13 +354,12 @@ impl Shell {
                 installing: None,
             },
             router: crate::router::Router::new(),
-            nav: menu::Nav {
-                stack: vec![(&menu::MAIN, 0, 0)],
-                selected: 0i32,
-                scroll: 0i32,
-                modem_entries: menu::modem_entries(),
+            menu: menu::Nav::default(),
+            nav: menu::Shown {
+                modem_entries: flipper_ui::menu::Machine::modems(&menu::machine()),
                 arrow: None,
                 labels_shown: menu::SOFT_LABELS,
+                head_card: false,
             },
             modal: Modal { dialog: None, notice: None, shown: (false, None) },
             detail_page: detail::Page {

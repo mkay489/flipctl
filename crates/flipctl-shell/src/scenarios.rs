@@ -85,18 +85,18 @@ impl Run {
     }
 
     fn depth(&self) -> usize {
-        self.shell.nav.stack.len()
+        self.shell.menu.stack.len()
     }
 
     /// The label of the selected row in the open menu.
     fn selected(&self) -> &'static str {
-        let rows = menu::rows(self.shell.nav.stack.last().unwrap().0);
-        menu::label(rows[self.shell.nav.selected as usize])
+        let m = menu::machine();
+        menu::label(self.shell.menu.row(&m).unwrap(), &m)
     }
 
     /// Down until the row called `label` is selected.
     fn select(&mut self, label: &str) {
-        let count = menu::rows(self.shell.nav.stack.last().unwrap().0).len();
+        let count = self.shell.menu.rows(&menu::machine()).len();
         for _ in 0..count {
             if self.selected() == label {
                 return;
@@ -175,7 +175,7 @@ fn a_press_acts_only_once_its_flash_has_been_drawn() {
     assert_eq!(run.depth(), 1, "and has not acted yet");
     run.settle();
     assert_eq!(run.depth(), 2);
-    assert_eq!(run.shell.nav.stack.last().unwrap().0.title, "Network");
+    assert_eq!(run.shell.menu.menu().title, "Network");
 }
 
 #[test]
@@ -203,9 +203,8 @@ fn esc_goes_home_from_any_depth() {
 fn reboot_appears_in_debug_mode_and_is_asked_for_not_done() {
     let mut run = Run::new();
     run.open(&["Settings", "System"]);
-    assert!(!menu::rows(run.shell.nav.stack.last().unwrap().0)
-        .iter()
-        .any(|r| menu::label(r) == "Reboot"));
+    let m = menu::machine();
+    assert!(!run.shell.menu.rows(&m).iter().any(|r| menu::label(r, &m) == "Reboot"));
     run.select("Debug Mode");
     run.press(FlipperKey::Ok);
     assert!(flipper_ui::settings::debug_mode(), "the row flipped the mode");
@@ -231,11 +230,11 @@ fn airplane_mode_flips_in_place_without_a_flash() {
 fn the_deck_takes_every_press_while_it_is_open() {
     let mut run = Run::new();
     run.open(&["Network"]);
-    let selected = run.shell.nav.selected;
+    let selected = run.shell.menu.selected;
     run.press(FlipperKey::AppSwitch);
     assert!(run.shell.deck.switcher.is_some(), "Tab opened the deck");
     run.press(FlipperKey::Down);
-    assert_eq!(run.shell.nav.selected, selected, "the menu under it did not move");
+    assert_eq!(run.shell.menu.selected, selected, "the menu under it did not move");
     run.press(FlipperKey::Back);
     run.until("the deck closing", |s| s.deck.switcher.is_none());
     assert_eq!(run.screen(), Screen::Menu);

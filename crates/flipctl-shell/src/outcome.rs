@@ -51,12 +51,31 @@ impl Shell {
                 self.keyboard.dirty = true;
                 self.router.show(&self.screen, Screen::TextInput);
             }
+            Outcome::FlashSoft(key, slot) => {
+                self.press.soft(key, slot, Instant::now() + self.flash)
+            }
+            Outcome::Open(place) => self.open(place),
+            Outcome::Card(title) => {
+                self.deck.recents.open(title, flipper_ui::switcher::Kind::Screen)
+            }
+            Outcome::Ask(ask) => self.ask(ask),
             Outcome::Do(effect) => self.perform(effect),
         }
     }
 
     /// Something the machine has to do, if the shell's effects allow it.
     fn perform(&mut self, effect: Effect) {
+        // Said whether or not it is allowed, so a test's log reads as the device's.
+        match &effect {
+            Effect::Reboot => eprintln!("action         reboot"),
+            Effect::Shutdown => eprintln!("action         shutdown"),
+            Effect::Flipctl2 => eprintln!("action         flipctl2"),
+            Effect::AnimPreview(p) => eprintln!("action         led preview {}", p.label()),
+            Effect::AnimReset => eprintln!("action         led animation defaults"),
+            // Held for the session when it may not be saved.
+            Effect::DebugMode(on) => return self.set_debug(*on),
+            _ => {}
+        }
         if let Some(what) = effect.what() {
             if !self.effects.allow(what) {
                 return;
@@ -66,6 +85,29 @@ impl Shell {
             Effect::WifiRadio(on) => self.net.set_wifi_enabled(on),
             Effect::WifiAutojoin { name, on } => flipper_ui::wifi::set_autoconnect(&name, on),
             Effect::Wifi(write) => self.wifi_page.run(write),
+            Effect::Airplane(on) => {
+                self.net.set_airplane(on);
+                // Back on, every modem starts its search afresh.
+                if !on && self.effects.allow("modem reset all") {
+                    flipper_ui::modem_manager::reset_all_after(
+                        flipper_ui::modem_manager::RADIO_SETTLE,
+                    );
+                }
+            }
+            Effect::DebugMode(_) => {}
+            Effect::Led { group, value } => flipper_ui::leds::set(group, value),
+            Effect::AnimStep { param, up } => {
+                flipper_ui::net_leds::step(param, up);
+            }
+            Effect::AnimPreview(param) => flipper_ui::net_leds::preview(param),
+            Effect::AnimReset => flipper_ui::net_leds::reset(),
+            Effect::Reboot => {
+                flipper_ui::system::reboot();
+            }
+            Effect::Shutdown => {
+                flipper_ui::system::shutdown();
+            }
+            Effect::Flipctl2 => flipper_ui::old_flipctl_loader::start(),
         }
     }
 }

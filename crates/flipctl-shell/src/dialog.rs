@@ -365,7 +365,8 @@ impl crate::panel::Shell {
                 }
                 // The Settings row shows the set on offer.
                 if self.router.at() == Screen::Menu {
-                    menu::apply_menu(&self.screen, self.nav.stack.last().unwrap().0, &self.net_now);
+                    self.menu.redraw();
+                    self.bind_menu();
                 }
             }
         }
@@ -825,7 +826,7 @@ impl crate::panel::Shell {
                                 flipper_ui::modem_manager::reset(&dev);
                             }
                             m.page = flipper_ui::modem::Page::Main;
-                            let trail = menu::crumb(&self.nav.stack, menu::Detail::Modem.title());
+                            let trail = self.menu.crumb(menu::Detail::Modem.title());
                             self.screen.set_breadcrumb(trail.as_str().into());
                             self.router.show(&self.screen, Screen::Modem);
                         }

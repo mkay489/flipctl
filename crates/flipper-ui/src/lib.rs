@@ -10,6 +10,7 @@ pub mod idle;
 pub mod keyboard;
 pub mod layout;
 pub mod mascot;
+pub mod menu;
 pub mod modem;
 pub mod old_flipctl_loader;
 pub mod popup;

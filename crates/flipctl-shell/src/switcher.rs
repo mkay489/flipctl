@@ -16,14 +16,11 @@ use std::time::{Duration, Instant};
 ///
 /// Both live in the same stack, so the switcher does not have to know the
 /// difference; this is the one place that does.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn launch_card(
-    screen: &flipper_ui::ui::Root,
     recents: &mut flipper_ui::switcher::Recents,
-    stack: &mut Vec<(&'static menu::Menu, i32, i32)>,
+    nav: &mut menu::Nav,
     name: &str,
     kind: flipper_ui::switcher::Kind,
-    net: &flipper_ui::net::Net,
 ) -> Option<flipper_ui::ui::Screen> {
     use flipper_ui::ui::Screen;
     if kind == flipper_ui::switcher::Kind::App {
@@ -39,8 +36,7 @@ pub(crate) fn launch_card(
         // other route back into the manager leaves it too. Settings goes under it,
         // so Close lands where walking in would have.
         recents.open(name, kind);
-        stack.truncate(1);
-        stack.push((&menu::SETTINGS, 0, 0));
+        nav.card(&menu::SETTINGS);
         return Some(Screen::Manager);
     }
     let Some(menu) = menu::card_menu(name) else {
@@ -51,9 +47,7 @@ pub(crate) fn launch_card(
     recents.open(name, kind);
     // Back out to the main menu first, so the trail reads the same as it would
     // have if the user had walked here.
-    stack.truncate(1);
-    stack.push((menu, 0, 0));
-    menu::apply_menu(screen, menu, net);
+    nav.card(menu);
     Some(Screen::Menu)
 }
 
@@ -258,15 +252,10 @@ impl crate::panel::Shell {
                         eprintln!("app            back to the install log (card)");
                         return Key::Taken;
                     }
-                    if let Some(to) = launch_card(
-                        &self.screen,
-                        &mut self.deck.recents,
-                        &mut self.nav.stack,
-                        &name,
-                        kind,
-                        &self.net_now,
-                    ) {
-                        self.router.show(&self.screen, to);
+                    match launch_card(&mut self.deck.recents, &mut self.menu, &name, kind) {
+                        Some(Screen::Menu) => self.menu_again(),
+                        Some(to) => self.router.show(&self.screen, to),
+                        None => {}
                     }
                     self.mgr.dirty |= name == MANAGER_TITLE;
                 }
@@ -340,7 +329,7 @@ impl crate::panel::Shell {
         // app or one of our tracked screens, and either way that is what
         // the panel is showing right now.
         let front =
-            front_card(self.pending_front(), open_screen(self.router.at(), &self.nav.stack));
+            front_card(self.pending_front(), open_screen(self.router.at(), &self.menu.stack));
         // Something of ours in front means the focus starts one below it,
         // which is what makes Tab twice a switch to the previous app. An
         // app waiting on a question counts: it is what the user is looking
@@ -440,7 +429,7 @@ impl crate::panel::Shell {
         {
             self.deck.card_stash = Instant::now();
             let front =
-                front_card(self.pending_front(), open_screen(self.router.at(), &self.nav.stack));
+                front_card(self.pending_front(), open_screen(self.router.at(), &self.menu.stack));
             stash_front(&mut self.deck.recents, front, &self.frame);
         }
     }
@@ -478,15 +467,10 @@ impl crate::panel::Shell {
                         eprintln!("app            back to the install log (card, tick)");
                         return Turn::Next;
                     }
-                    if let Some(to) = launch_card(
-                        &self.screen,
-                        &mut self.deck.recents,
-                        &mut self.nav.stack,
-                        &name,
-                        kind,
-                        &self.net_now,
-                    ) {
-                        self.router.show(&self.screen, to);
+                    match launch_card(&mut self.deck.recents, &mut self.menu, &name, kind) {
+                        Some(Screen::Menu) => self.menu_again(),
+                        Some(to) => self.router.show(&self.screen, to),
+                        None => {}
                     }
                     self.mgr.dirty |= name == MANAGER_TITLE;
                 }

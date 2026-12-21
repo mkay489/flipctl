@@ -617,7 +617,7 @@ impl crate::panel::Shell {
             let for_check = entry.clone();
             let job = Job::once("dep-check", move || flipper_ui::app::missing(&for_check));
             let front =
-                front_card(self.pending_front(), open_screen(self.router.at(), &self.nav.stack));
+                front_card(self.pending_front(), open_screen(self.router.at(), &self.menu.stack));
             stash_front(&mut self.deck.recents, front, &self.frame);
             // In the stack from the moment it is started, not from the moment it
             // succeeds: an app waiting on an install is something the user set

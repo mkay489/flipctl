@@ -327,10 +327,9 @@ impl crate::panel::Shell {
             }
             apply_status(&self.screen, now);
             // The Ethernet row follows the bar: no watcher says when a cable goes in.
-            if std::ptr::eq(self.nav.stack.last().unwrap().0, &menu::NETWORK)
-                && self.router.at() == Screen::Menu
-            {
-                menu::apply_menu(&self.screen, &menu::NETWORK, &self.net_now);
+            if std::ptr::eq(self.menu.menu(), &menu::NETWORK) && self.router.at() == Screen::Menu {
+                self.menu.redraw();
+                self.bind_menu();
             }
             eprintln!(
                 "status         battery {}% charging={} eth={:?} wifi={} modem={}",
@@ -371,9 +370,8 @@ impl crate::panel::Shell {
             Some(Deps::Done(..)) if !self.deps_view.detached => {}
             other => self.deps_view.stage = other,
         }
-        self.nav.stack.truncate(1);
-        (_, self.nav.selected, self.nav.scroll) = self.nav.stack[0];
-        menu::apply_menu(&self.screen, self.nav.stack[0].0, &self.net_now);
+        self.menu.home();
+        self.bind_menu();
         self.screen.set_breadcrumb("".into());
         self.router.show(&self.screen, Screen::Idle);
         self.window.request_redraw();
@@ -397,9 +395,7 @@ impl crate::panel::Shell {
             // happened to store.
             flipper_ui::boot_menu::Outcome::Leave => {
                 self.close_boot();
-                let menu = self.nav.stack.last().unwrap().0;
-                menu::apply_menu(&self.screen, menu, &self.net_now);
-                self.router.show(&self.screen, Screen::Menu);
+                self.menu_again();
             }
             // A rename needs a name, and the keyboard is this program's.
             flipper_ui::boot_menu::Outcome::Rename { name, label } => {

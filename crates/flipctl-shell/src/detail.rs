@@ -1242,7 +1242,9 @@ impl Live {
             )),
             // Opened from a menu row this is `Live::modem` with that row's
             // modem. Opened by name, the first modem.
-            Detail::Modem => Live::modem(super::menu::modem_key(&[], 0)),
+            Detail::Modem => {
+                Live::modem(super::menu::Nav::default().modem_key(&super::menu::machine()))
+            }
             Detail::Update => Live::Update(UpdateScreen::open()),
             Detail::Profile => Live::Profile(Box::new(ProfileScreen::open())),
             Detail::Revisions => Live::Revisions(sysinfo::install()),
@@ -2490,7 +2492,7 @@ impl crate::panel::Shell {
                     m.page = page;
                 }
                 self.detail_page.offset = 0;
-                let trail = menu::crumb(&self.nav.stack, &format!("5G Modem > {}", page.title()));
+                let trail = self.menu.crumb(&format!("5G Modem > {}", page.title()));
                 self.screen.set_breadcrumb(trail.as_str().into());
                 self.router.show(&self.screen, Screen::Detail);
                 self.detail_page.dirty = true;
@@ -2542,7 +2544,7 @@ impl crate::panel::Shell {
                 if let Some(Live::Modem(m)) = self.detail_page.live.as_mut() {
                     m.page = flipper_ui::modem::Page::Main;
                 }
-                let trail = menu::crumb(&self.nav.stack, menu::Detail::Modem.title());
+                let trail = self.menu.crumb(menu::Detail::Modem.title());
                 self.screen.set_breadcrumb(trail.as_str().into());
                 self.router.show(&self.screen, Screen::Modem);
                 self.detail_page.dirty = true;
@@ -2552,7 +2554,7 @@ impl crate::panel::Shell {
                     self.detail_page.live = Some(system);
                     self.detail_page.offset = offset;
                 }
-                let trail = menu::crumb(&self.nav.stack, menu::Detail::System.title());
+                let trail = self.menu.crumb(menu::Detail::System.title());
                 self.screen.set_breadcrumb(trail.as_str().into());
                 self.detail_page.dirty = true;
             }
@@ -2588,14 +2590,11 @@ impl crate::panel::Shell {
                 }
                 self.detail_page.live = Some(Live::Revisions(install));
                 self.detail_page.offset = 0;
-                let trail = menu::crumb(
-                    &self.nav.stack,
-                    &format!(
-                        "{} > {}",
-                        menu::Detail::System.title(),
-                        menu::Detail::Revisions.title()
-                    ),
-                );
+                let trail = self.menu.crumb(&format!(
+                    "{} > {}",
+                    menu::Detail::System.title(),
+                    menu::Detail::Revisions.title()
+                ));
                 self.screen.set_breadcrumb(trail.as_str().into());
                 self.detail_page.dirty = true;
             }
