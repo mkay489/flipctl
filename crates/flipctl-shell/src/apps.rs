@@ -1,6 +1,6 @@
 //! The app list and the App Manager on the panel: their lists bound to the
 //! window with their icons, and starting and installing apps. What the lists
-//! hold and do with a key is `flipper_ui::apps`.
+//! hold and do with a key is `flipper_vmodel::apps`.
 
 #[cfg(all(feature = "device", feature = "wayland"))]
 use crate::dialog::KbFor;
@@ -13,7 +13,6 @@ use crate::menu;
 use crate::panel::{Key, Opened, Turn, EMPTY_BUTTONS};
 #[cfg(feature = "device")]
 use crate::switcher::{front_card, open_screen, stash_front};
-pub use flipper_ui::apps::*;
 use flipper_ui::job::Job;
 #[cfg(feature = "device")]
 use flipper_ui::job::Poll;
@@ -23,6 +22,7 @@ use flipper_ui::theme::timing;
 use flipper_ui::ui::Screen;
 #[cfg(feature = "device")]
 use flipper_ui::FlipperKey;
+pub use flipper_vmodel::apps::*;
 #[cfg(feature = "device")]
 use std::time::Duration;
 #[cfg(feature = "device")]
@@ -128,8 +128,13 @@ pub(crate) fn apply_app_list(
             let (picture, frames) =
                 row.icon.as_deref().and_then(icon_cached).unwrap_or((Default::default(), 1));
             let icon = row.folder || picture.size().width > 0;
-            let label =
-                flipper_ui::layout::menu_label(&row.label, &row.tag, &row.status, icon, scrolls);
+            let label = flipper_vmodel::layout::menu_label(
+                &row.label,
+                &row.tag,
+                &row.status,
+                icon,
+                scrolls,
+            );
             flipper_ui::ui::ListItem {
                 label: label.as_str().into(),
                 tag: row.tag.as_str().into(),
@@ -283,7 +288,7 @@ impl crate::panel::Shell {
             // In the stack from the moment it is started, not from the moment it
             // succeeds: an app waiting on an install is something the user set
             // going, and its card is how they get back to the question.
-            self.deck.recents.open(&entry.name, flipper_ui::switcher::Kind::App);
+            self.deck.recents.open(&entry.name, flipper_vmodel::switcher::Kind::App);
             // Where Back from the app, or from its install, comes back to: the
             // step it was started from, which in the manager is the info page.
             self.deck.launched_from = match self.router.at() {
@@ -313,7 +318,7 @@ impl crate::panel::Shell {
             self.hosting.wl_fresh = true;
             self.router.show(&self.screen, Screen::Apps);
             self.deck.launched_from = Screen::Apps;
-            self.deck.recents.open(&name, flipper_ui::switcher::Kind::App);
+            self.deck.recents.open(&name, flipper_vmodel::switcher::Kind::App);
             eprintln!("app            front is {name} (opened {})", why);
             return crate::panel::Opened::Front;
         }
@@ -513,7 +518,7 @@ impl crate::panel::Shell {
                                     if self.hosting.wl_front.is_some() {
                                         self.deck
                                             .recents
-                                            .open(&entry.name, flipper_ui::switcher::Kind::App);
+                                            .open(&entry.name, flipper_vmodel::switcher::Kind::App);
                                     }
                                 }
                                 return Key::Taken;
@@ -701,7 +706,7 @@ impl crate::panel::Shell {
                                 if self.hosting.wl_front.is_some() {
                                     self.deck
                                         .recents
-                                        .open(&entry.name, flipper_ui::switcher::Kind::App);
+                                        .open(&entry.name, flipper_vmodel::switcher::Kind::App);
                                     return Turn::Next;
                                 }
                             }
@@ -945,7 +950,7 @@ impl crate::panel::Shell {
                         if let Some(app) = asker {
                             eprintln!("app            {} asks for text", app.name);
                             self.keyboard.input =
-                                Some(flipper_ui::keyboard::TextInput::new(&title, &text));
+                                Some(flipper_vmodel::keyboard::TextInput::new(&title, &text));
                             self.keyboard.purpose = KbFor::App {
                                 name: app.name.clone(),
                                 asked: req,

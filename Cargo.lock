@@ -1428,6 +1428,7 @@ version = "0.1.0"
 dependencies = [
  "flipper-tokens",
  "flipper-ui",
+ "flipper-vmodel",
  "i-slint-common",
  "png 0.17.16",
  "slint",
@@ -1439,7 +1440,9 @@ name = "flipctl-shell"
 version = "0.1.0"
 dependencies = [
  "flipper-remote",
+ "flipper-sys",
  "flipper-ui",
+ "flipper-vmodel",
  "png 0.17.16",
  "qrcodegen",
  "slint",
@@ -1451,6 +1454,7 @@ version = "0.1.0"
 dependencies = [
  "flipper-tokens",
  "flipper-ui",
+ "flipper-vmodel",
  "slint",
  "slint-build",
 ]
@@ -1528,10 +1532,21 @@ dependencies = [
  "flipper-log",
  "flipper-sys",
  "flipper-tokens",
+ "flipper-vmodel",
  "libc",
  "png 0.17.16",
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "flipper-vmodel"
+version = "0.1.0"
+dependencies = [
+ "flipper-gfx",
+ "flipper-host",
+ "flipper-log",
+ "flipper-sys",
 ]
 
 [[package]]

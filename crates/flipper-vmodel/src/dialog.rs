@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
-use crate::key::{FlipperKey, KeyEvent};
 use crate::screen::Outcome;
+use flipper_gfx::key::{FlipperKey, KeyEvent};
 
 /// The blocking dialog, when one is open. `right` is what the run key does; the
 /// left key always just closes.

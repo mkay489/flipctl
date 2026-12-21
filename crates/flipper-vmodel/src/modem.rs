@@ -10,13 +10,13 @@
 //!
 //! The plan these follow is the docs site's `cpu-software/flipctl/5g-modem-app`.
 
-use crate::font;
-use crate::modem_manager::{
+use flipper_gfx::font;
+use flipper_gfx::theme::{count, metric, PANEL_W};
+use flipper_sys::modem_manager::{
     api, band, bands, bars, ordered, percent, port, short, Antennas, Band, Cell, Lte, Modem, Nr,
     Rat, Tech, Umts, PATHS,
 };
-use crate::simsel::Card;
-use crate::theme::{count, metric, PANEL_W};
+use flipper_sys::simsel::Card;
 
 // ── The Network menu ──────────────────────────────────────────────────────────
 
@@ -683,8 +683,8 @@ fn network(m: &Modem, rates: Rates) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modem_manager::fixtures::{at, rm520};
-    use crate::modem_manager::{antennas, Bearer};
+    use flipper_sys::modem_manager::fixtures::{at, rm520};
+    use flipper_sys::modem_manager::{antennas, Bearer};
 
     #[test]
     fn one_modem_or_none_is_one_entry_without_a_port() {
@@ -811,7 +811,7 @@ mod tests {
             Some(Card::Esim),
             Rates { down: Some(9e6), up: Some(9e6) },
         );
-        let soft_keys = crate::theme::PANEL_H as i32 - 14;
+        let soft_keys = flipper_gfx::theme::PANEL_H as i32 - 14;
         let last = v.items.last().expect("items");
         assert!(last.y + last.h <= soft_keys, "the last item ends at {}", last.y + last.h);
         for r in v.runs.iter().filter(|r| !r.right) {

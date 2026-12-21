@@ -8,6 +8,7 @@ members = [
     "crates/flipper-sys",
     "crates/flipper-ui",
     "crates/flipper-remote",
+    "crates/flipper-vmodel",
     "crates/flipctl-app",
     "crates/flipctl-shell",
     "bin/flipctl",

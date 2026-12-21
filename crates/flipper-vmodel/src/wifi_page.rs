@@ -7,18 +7,18 @@
 
 use std::time::{Duration, Instant};
 
-use crate::job::{Job, Poll};
-use crate::key::{FlipperKey, KeyEvent};
-use crate::net::Net;
 use crate::screen::{Effect, Outcome};
-use crate::theme::{metric, timing};
-use crate::watch::Watch;
 use crate::wifi::{
     detail_layout, detail_rows, ensure_visible, fit_password, keep_row_visible, next_selectable,
     one_line, page_rows, reason, saved_content_h, saved_layout, saved_match, saved_names,
     saved_rows, selectable, visible_layout, visible_rows, whole, Act, DetailAct, DetailRow,
     DetailView, Details, Layout, NetRow, Row, Saved, ScanSource, SAVED_TAB, VISIBLE_TAB,
 };
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_gfx::theme::{metric, timing};
+use flipper_sys::job::{Job, Poll};
+use flipper_sys::net::Net;
+use flipper_sys::watch::Watch;
 
 /// The page's pollers, running only while the page is open.
 ///

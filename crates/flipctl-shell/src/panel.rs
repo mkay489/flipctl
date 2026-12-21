@@ -163,7 +163,7 @@ pub(crate) struct Shell {
     pub(crate) deck: crate::switcher::Deck,
     pub(crate) mgr: crate::apps::Manager,
     /// The menus' view model.
-    pub(crate) menu: flipper_ui::menu::Nav,
+    pub(crate) menu: flipper_vmodel::menu::Nav,
     pub(crate) nav: crate::menu::Shown,
     /// Which screen is showing: decided here, and only told to the window.
     pub(crate) router: crate::router::Router,
@@ -172,7 +172,7 @@ pub(crate) struct Shell {
     pub(crate) deps_view: crate::apps::DepsView,
     pub(crate) boot_screen: crate::screens::BootScreen,
     pub(crate) keyboard: crate::dialog::Keyboard,
-    pub(crate) wifi_page: flipper_ui::wifi_page::Page,
+    pub(crate) wifi_page: flipper_vmodel::wifi_page::Page,
     #[cfg(feature = "wayland")]
     pub(crate) hosting: crate::hosted::Hosting,
     pub(crate) usb: crate::dialog::UsbAsk,
@@ -322,7 +322,7 @@ impl Shell {
                 link_poll: Instant::now(),
                 power_live: None,
                 hdmi_live: None,
-                talk: flipper_ui::mascot::Talk::new(0),
+                talk: flipper_vmodel::mascot::Talk::new(0),
                 talk_fresh: true,
                 said: Default::default(),
                 anim_frame: -1,
@@ -333,7 +333,7 @@ impl Shell {
                 ..Default::default()
             },
             deck: Deck {
-                recents: flipper_ui::switcher::Recents::default(),
+                recents: flipper_vmodel::switcher::Recents::default(),
                 switcher: None,
                 card_images: Vec::new(),
                 before_switcher: Screen::Menu,
@@ -346,7 +346,7 @@ impl Shell {
             router: crate::router::Router::new(),
             menu: menu::Nav::default(),
             nav: menu::Shown {
-                modem_entries: flipper_ui::menu::Machine::modems(&menu::machine()),
+                modem_entries: flipper_vmodel::menu::Machine::modems(&menu::machine()),
                 arrow: None,
                 labels_shown: menu::SOFT_LABELS,
                 head_card: false,
@@ -368,7 +368,7 @@ impl Shell {
                 dirty: false,
                 cursor_shown: false,
             },
-            wifi_page: flipper_ui::wifi_page::Page::default(),
+            wifi_page: flipper_vmodel::wifi_page::Page::default(),
             #[cfg(feature = "wayland")]
             hosting: Hosting {
                 perflog: std::env::var_os("FLIPCTL_PERFLOG").is_some(),

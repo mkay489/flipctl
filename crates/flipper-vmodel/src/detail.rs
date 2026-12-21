@@ -7,18 +7,18 @@
 
 use std::time::Duration;
 
-use crate::boot;
-use crate::component;
-use crate::job::{Job, Poll};
-use crate::key::{FlipperKey, KeyEvent};
 use crate::menu::Detail;
-use crate::profile_update::{self, Listing, Offer, Profile, Step};
 use crate::screen::{Ask, Effect, Outcome};
-use crate::source::Source;
-use crate::sysinfo::{self, Battery, Disk, Route, System};
-use crate::theme::{count, metric};
-use crate::update::{self, Image};
-use crate::watch::Watch;
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_gfx::theme::{count, metric};
+use flipper_sys::boot;
+use flipper_sys::component;
+use flipper_sys::job::{Job, Poll};
+use flipper_sys::profile_update::{self, Listing, Offer, Profile, Step};
+use flipper_sys::source::Source;
+use flipper_sys::sysinfo::{self, Battery, Disk, Route, System};
+use flipper_sys::update::{self, Image};
+use flipper_sys::watch::Watch;
 use std::time::Instant;
 
 /// One row of a detail screen. Kinds are documented on detail.slint's
@@ -88,10 +88,10 @@ fn text(label: &str) -> DetailRow {
 /// rule is that long text wraps on a detail screen rather than being cut. An
 /// unknown value is a dash, since the fonts have nothing else to show it with.
 fn long(label: &str, value: &str) -> Vec<DetailRow> {
-    use crate::font::ROW;
-    use crate::theme::metric::MARGIN_H;
+    use flipper_gfx::font::ROW;
+    use flipper_gfx::theme::metric::MARGIN_H;
     let value = if value.is_empty() { "-" } else { value };
-    let room = i32::from(crate::PANEL_W) - 2 * MARGIN_H;
+    let room = i32::from(flipper_gfx::PANEL_W) - 2 * MARGIN_H;
     let width = |t: &str| i32::from(ROW.text_width(t));
     if width(label) + MARGIN_H + width(value) <= room {
         return vec![row(label, value)];
@@ -104,9 +104,9 @@ fn long(label: &str, value: &str) -> Vec<DetailRow> {
 /// Text on full-width lines, broken between words, and inside a word only when
 /// the word alone is wider than a line: a hash has no space to break at.
 fn wrapped(value: &str) -> Vec<DetailRow> {
-    use crate::font::ROW;
-    use crate::theme::metric::MARGIN_H;
-    let room = i32::from(crate::PANEL_W) - 2 * MARGIN_H;
+    use flipper_gfx::font::ROW;
+    use flipper_gfx::theme::metric::MARGIN_H;
+    let room = i32::from(flipper_gfx::PANEL_W) - 2 * MARGIN_H;
     let width = |t: &str| i32::from(ROW.text_width(t));
     let mut out = Vec::new();
     let mut line = String::new();
@@ -162,11 +162,14 @@ fn chevron(label: &str, value: &str) -> DetailRow {
 /// a gap after `left` rather than at the column's edge, so a short `left` leaves
 /// no hole, and its lines start together there.
 fn table_row(left: &str, middle: &str, right: &str) -> Vec<(DetailRow, String)> {
-    use crate::font::ROW;
-    use crate::theme::metric::{MARGIN_H, TABLE_GAP, TABLE_LEFT_W, TABLE_RIGHT_W};
+    use flipper_gfx::font::ROW;
+    use flipper_gfx::theme::metric::{MARGIN_H, TABLE_GAP, TABLE_LEFT_W, TABLE_RIGHT_W};
     let width = |t: &str| i32::from(ROW.text_width(t));
-    let cell =
-        i32::from(crate::PANEL_W) - 2 * MARGIN_H - TABLE_LEFT_W - TABLE_RIGHT_W - 2 * TABLE_GAP;
+    let cell = i32::from(flipper_gfx::PANEL_W)
+        - 2 * MARGIN_H
+        - TABLE_LEFT_W
+        - TABLE_RIGHT_W
+        - 2 * TABLE_GAP;
     let left = cut(left, TABLE_LEFT_W, "..");
     let right = cut(right, TABLE_RIGHT_W, "");
     if width(middle) <= cell {
@@ -186,7 +189,7 @@ fn table_row(left: &str, middle: &str, right: &str) -> Vec<(DetailRow, String)> 
 /// `text` cut to `budget` pixels of the row face, ending in `tail` when it had to
 /// be: ".." for a name, nothing for a hash, whose prefix is how one is shortened.
 fn cut(text: &str, budget: i32, tail: &str) -> String {
-    use crate::font::ROW;
+    use flipper_gfx::font::ROW;
     let width = |t: &str| i32::from(ROW.text_width(t));
     if width(text) <= budget {
         return text.to_string();
@@ -265,10 +268,10 @@ fn read_disks() -> Disks {
 /// screen is ever open, and dropping this stops exactly one thread.
 pub enum Live {
     System(Watch<System>),
-    Ethernet(Watch<Vec<crate::sysinfo::Iface>>),
+    Ethernet(Watch<Vec<flipper_sys::sysinfo::Iface>>),
     /// Not a `Watch`: the kernel says when a route changes, so there is
     /// nothing to poll. See `route_watch`.
-    Routing(crate::route_watch::RouteWatch),
+    Routing(flipper_sys::route_watch::RouteWatch),
     Disk(Watch<Disks>),
     Battery(Watch<Battery>),
     /// Not a poller: ModemManager says when something changes. See `modem_manager`.
@@ -898,11 +901,11 @@ pub struct ModemScreen {
     generation: std::cell::Cell<u64>,
     /// The SIM selector as last read, or `None` when it has to be read again: a
     /// GPIO request a time, and asked for by every part of a redraw.
-    card: std::cell::Cell<Option<Option<crate::simsel::Card>>>,
+    card: std::cell::Cell<Option<Option<flipper_sys::simsel::Card>>>,
     speed: std::cell::RefCell<Speed>,
-    _focus: crate::modem_manager::Focus,
+    _focus: flipper_sys::modem_manager::Focus,
     /// Held while the Signal page is open: the per-antenna readings.
-    antennas: std::cell::RefCell<Option<crate::modem_manager::AntennaFocus>>,
+    antennas: std::cell::RefCell<Option<flipper_sys::modem_manager::AntennaFocus>>,
     /// A SIM switch whose restart has not run its course: when it was asked for,
     /// and whether the modem has left the bus since.
     switching: std::cell::Cell<Option<(std::time::Instant, bool)>>,
@@ -926,9 +929,9 @@ struct Speed {
 
 impl ModemScreen {
     /// This screen's modem, newest reading.
-    fn modem(&self) -> Option<crate::modem_manager::Modem> {
-        let modems = crate::modem_manager::modems();
-        let found = crate::modem_manager::ordered(&modems)
+    fn modem(&self) -> Option<flipper_sys::modem_manager::Modem> {
+        let modems = flipper_sys::modem_manager::modems();
+        let found = flipper_sys::modem_manager::ordered(&modems)
             .into_iter()
             .find(|(name, _)| self.key.is_empty() || *name == self.key)
             .map(|(_, m)| m.clone())
@@ -964,8 +967,8 @@ impl ModemScreen {
         self.switching.set(Some((std::time::Instant::now(), false)));
     }
 
-    fn is_m2(m: Option<&crate::modem_manager::Modem>, key: &str) -> bool {
-        m.map_or(key == "M.2", |m| crate::modem_manager::port(&m.physdev).name == "M.2")
+    fn is_m2(m: Option<&flipper_sys::modem_manager::Modem>, key: &str) -> bool {
+        m.map_or(key == "M.2", |m| flipper_sys::modem_manager::port(&m.physdev).name == "M.2")
     }
 
     /// The main page, laid out.
@@ -976,7 +979,7 @@ impl ModemScreen {
         // bus, some fifteen seconds later: the modem shown until then is the one
         // being restarted.
         let m = m.filter(|_| !self.switching());
-        let blocked = m2 && crate::modem_manager::m2_blocked();
+        let blocked = m2 && flipper_sys::modem_manager::m2_blocked();
         crate::modem::main_view(
             m.as_ref(),
             m2,
@@ -994,11 +997,11 @@ impl ModemScreen {
 
     /// Which card the board's SIM selector has the modem on. Only the M.2 slot
     /// is behind it; `None` for any other modem, and on a board without one.
-    pub fn card(&self) -> Option<crate::simsel::Card> {
+    pub fn card(&self) -> Option<flipper_sys::simsel::Card> {
         if let Some(card) = self.card.get() {
             return card;
         }
-        let card = self.has_switch().then(crate::simsel::read).flatten();
+        let card = self.has_switch().then(flipper_sys::simsel::read).flatten();
         self.card.set(Some(card));
         card
     }
@@ -1062,7 +1065,7 @@ impl ModemScreen {
                 }
                 // On the middle row of an otherwise empty screen.
                 Line::Centered(t) => {
-                    let middle = (crate::theme::count::DETAIL_VISIBLE_ROWS - 1) / 2;
+                    let middle = (flipper_gfx::theme::count::DETAIL_VISIBLE_ROWS - 1) / 2;
                     out.extend((0..middle).map(|_| text("")));
                     out.push(DetailRow { kind: 10, ..row("", &t) });
                 }
@@ -1079,12 +1082,12 @@ impl ModemScreen {
             let mut held = self.antennas.borrow_mut();
             let wanted = self.page == crate::modem::Page::Signal;
             if wanted && held.is_none() {
-                *held = Some(crate::modem_manager::antenna_focus());
+                *held = Some(flipper_sys::modem_manager::antenna_focus());
             } else if !wanted {
                 *held = None;
             }
         }
-        let now = crate::modem_manager::generation();
+        let now = flipper_sys::modem_manager::generation();
         let mut dirty = self.generation.replace(now) != now;
         if dirty {
             self.forget_card();
@@ -1119,7 +1122,7 @@ impl ModemScreen {
 /// The modem with what identifies it, the SIM and the connection replaced by
 /// placeholders: for screenshots that go into public documentation. Set by
 /// `FLIPCTL_MASK_IDS`, and only ever by hand.
-fn masked(mut m: crate::modem_manager::Modem) -> crate::modem_manager::Modem {
+fn masked(mut m: flipper_sys::modem_manager::Modem) -> flipper_sys::modem_manager::Modem {
     m.imei = "860000000000000".into();
     m.own_numbers = vec!["+447000000000".into()];
     if let Some(sim) = m.sim.as_mut() {
@@ -1158,10 +1161,10 @@ impl Live {
             page: crate::modem::Page::Main,
             selected: 0,
             seen: Default::default(),
-            generation: std::cell::Cell::new(crate::modem_manager::generation()),
+            generation: std::cell::Cell::new(flipper_sys::modem_manager::generation()),
             card: Default::default(),
             speed: Default::default(),
-            _focus: crate::modem_manager::focus(),
+            _focus: flipper_sys::modem_manager::focus(),
             antennas: Default::default(),
             switching: Default::default(),
             last_physdev: Default::default(),
@@ -1222,13 +1225,13 @@ impl Live {
                 "watch-ethernet",
                 Duration::from_secs(2),
                 Vec::new(),
-                crate::sysinfo::ethernet,
+                flipper_sys::sysinfo::ethernet,
             )),
             // routing.js polls every second. This does not poll at all:
             // rtnetlink announces a route changing, which is the only time the
             // table can differ, and the page then updates at once rather than
             // up to a second later.
-            Detail::Routing => Live::Routing(crate::route_watch::RouteWatch::open()),
+            Detail::Routing => Live::Routing(flipper_sys::route_watch::RouteWatch::open()),
             // diskspace.js fetches once on enter; a slow re-read costs nothing
             // and picks up a card inserted while the screen is open.
             Detail::Disk => Live::Disk(Watch::spawn(
@@ -1441,7 +1444,7 @@ fn one_disk(label: &str, d: &Disk) -> Vec<DetailRow> {
 /// The largest QR version the panel holds a pixel a module, with the four modules
 /// of quiet zone above and below that the standard asks for.
 pub fn qr_max_version() -> u8 {
-    let room = i32::from(crate::PANEL_H) - 2 * 4;
+    let room = i32::from(flipper_gfx::PANEL_H) - 2 * 4;
     ((room - 17) / 4).clamp(1, 40) as u8
 }
 
@@ -1828,9 +1831,9 @@ fn joined(sections: Vec<(&'static str, Vec<DetailRow>)>) -> Vec<DetailRow> {
 /// The first row of a section, its label in the bold face so the section reads
 /// by its name. Left plain when the bold label would run into the value.
 fn headed(first: &mut DetailRow) {
-    use crate::font::{ROW, ROW_ACTIVE};
-    use crate::theme::metric::MARGIN_H;
-    let room = i32::from(crate::PANEL_W) - 2 * MARGIN_H;
+    use flipper_gfx::font::{ROW, ROW_ACTIVE};
+    use flipper_gfx::theme::metric::MARGIN_H;
+    let room = i32::from(flipper_gfx::PANEL_W) - 2 * MARGIN_H;
     let label = i32::from(ROW_ACTIVE.text_width(&first.label));
     let value = i32::from(ROW.text_width(&first.value));
     if first.kind == 0 && label + MARGIN_H + value <= room {
@@ -1844,7 +1847,7 @@ fn headed(first: &mut DetailRow) {
 /// passed, and the sections sharing that screen are skipped together.
 pub fn next_stop(sections: &[(&'static str, usize)], offset: i32) -> (i32, &'static str) {
     let total = sections.iter().map(|(_, n)| n).sum::<usize>() + sections.len().saturating_sub(1);
-    let last = (total as i32 - crate::theme::count::DETAIL_VISIBLE_ROWS).max(0);
+    let last = (total as i32 - flipper_gfx::theme::count::DETAIL_VISIBLE_ROWS).max(0);
     let mut start = 0i32;
     for (i, (name, rows)) in sections.iter().enumerate() {
         if i > 0 && start.min(last) > offset {
@@ -1905,7 +1908,7 @@ fn battery_rows(b: &Battery) -> Vec<DetailRow> {
 
 /// The Ethernet page's cards, formatted the way the prototype's tab expects
 /// them: already-rendered strings, so the component does no arithmetic.
-pub fn eth_links(ifaces: &[crate::sysinfo::Iface]) -> Vec<EthLink> {
+pub fn eth_links(ifaces: &[flipper_sys::sysinfo::Iface]) -> Vec<EthLink> {
     ifaces
         .iter()
         .map(|i| EthLink {
@@ -1962,7 +1965,7 @@ fn push_list(out: &mut Vec<EthDetailRow>, label: &str, items: &[String]) {
 /// the renderer cannot accumulate across a loop, and the caller needs the total
 /// for the scroll limit anyway.
 pub fn eth_detail(iface: &sysinfo::Iface) -> (Vec<EthDetailRow>, f32) {
-    use crate::theme::metric::{ETH_MODAL_DIVIDER_H, ETH_MODAL_LINE_H};
+    use flipper_gfx::theme::metric::{ETH_MODAL_DIVIDER_H, ETH_MODAL_LINE_H};
 
     let mut out = Vec::new();
     // The prototype cleans NetworkManager's state string; sysfs gives the plain
@@ -2458,7 +2461,7 @@ impl Page {
             (FlipperKey::Ok, Some(What::Radio)) if m.has_switch() => {
                 self.dirty = true;
                 return vec![Outcome::Do(Effect::ModemRadio {
-                    block: !crate::modem_manager::m2_blocked(),
+                    block: !flipper_sys::modem_manager::m2_blocked(),
                 })];
             }
             _ => Some(Page::Main),
@@ -2692,11 +2695,11 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::font::ROW;
-    use crate::theme::metric::MARGIN_H;
+    use flipper_gfx::font::ROW;
+    use flipper_gfx::theme::metric::MARGIN_H;
 
     fn room() -> i32 {
-        i32::from(crate::PANEL_W) - 2 * MARGIN_H
+        i32::from(flipper_gfx::PANEL_W) - 2 * MARGIN_H
     }
 
     fn width(text: &str) -> i32 {

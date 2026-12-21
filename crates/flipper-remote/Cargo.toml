@@ -1,9 +1,10 @@
 [package]
 name = "flipper-remote"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
+# Literal rather than inherited, like flipper-ui: an app's build takes these crates
+# by path from outside the workspace.
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 description = "The browser view: watch the panel, press its buttons, install apps and update from a PC"
 
 [dependencies]

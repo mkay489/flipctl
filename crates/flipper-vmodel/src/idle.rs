@@ -1,6 +1,6 @@
 //! The idle screen's address list, laid out from the links `status` reads.
 
-use crate::status::Link;
+use flipper_sys::status::Link;
 
 /// What the home screen is, by the booted profile: Desktop Computer has the
 /// animated computer and Basic the dolphin, both with the widgets; every other
@@ -14,7 +14,7 @@ pub enum Face {
 
 impl Face {
     pub fn of(profile: &str) -> Self {
-        match crate::boot::icon_key(profile, "") {
+        match flipper_sys::boot::icon_key(profile, "") {
             "desktop" => Face::Desktop,
             "basic" => Face::Basic,
             _ => Face::Classic,
@@ -38,7 +38,7 @@ pub struct IdleLine {
 /// a gap between them. Here rather than in the component because a card is as tall as
 /// its interface has addresses, and Slint cannot carry a running total down a model.
 pub fn idle_lines(links: &[Link]) -> Vec<IdleLine> {
-    use crate::theme::metric::{IDLE_CARD_GAP, IDLE_LINE_H};
+    use flipper_gfx::theme::metric::{IDLE_CARD_GAP, IDLE_LINE_H};
     let mut out = Vec::new();
     let mut y = 0;
     for link in links {
@@ -62,14 +62,14 @@ pub fn idle_lines(links: &[Link]) -> Vec<IdleLine> {
 /// the end fits in `room` pixels.
 pub fn idle_scroll_max(lines: &[IdleLine], room: i32) -> usize {
     let Some(last) = lines.last() else { return 0 };
-    let bottom = last.y + crate::theme::metric::IDLE_LINE_H;
+    let bottom = last.y + flipper_gfx::theme::metric::IDLE_LINE_H;
     lines.iter().position(|line| bottom - line.y <= room).unwrap_or(lines.len() - 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::metric::{IDLE_CARD_GAP, IDLE_LINE_H};
+    use flipper_gfx::theme::metric::{IDLE_CARD_GAP, IDLE_LINE_H};
 
     fn link(name: &str, v4: &[&str], v6: &[&str]) -> Link {
         Link {

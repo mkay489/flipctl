@@ -2,10 +2,10 @@
 //! and what a key on them asks for. Starting an app and installing one are the
 //! shell's.
 
-use crate::job::Job;
-use crate::key::{FlipperKey, KeyEvent};
 use crate::screen::Outcome;
-use crate::theme::count::LIST_VISIBLE_ROWS;
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_gfx::theme::count::LIST_VISIBLE_ROWS;
+use flipper_sys::job::Job;
 
 /// One row of the app list.
 ///
@@ -19,7 +19,7 @@ pub enum AppRow {
 }
 
 /// The rows for one folder: the folders inside it first, then its own apps.
-pub fn app_rows(apps: &[crate::AppEntry], path: &[String]) -> Vec<AppRow> {
+pub fn app_rows(apps: &[flipper_host::AppEntry], path: &[String]) -> Vec<AppRow> {
     let mut folders: Vec<(String, usize)> = Vec::new();
     let mut here = Vec::new();
     for (at, app) in apps.iter().enumerate() {
@@ -66,7 +66,7 @@ pub fn folder_icon(path: &[String], name: &str) -> Option<std::path::PathBuf> {
     // A folder can be in either root, and so can its icon: the shipped Test Tools
     // carries one, and a folder of the user's own beside it carries its own. Asked
     // in the same order a duplicate app is resolved, so the later root answers first.
-    crate::app::roots().iter().rev().find_map(|root| {
+    flipper_host::app::roots().iter().rev().find_map(|root| {
         let mut dir = root.clone();
         for step in path {
             dir.push(step);
@@ -76,7 +76,11 @@ pub fn folder_icon(path: &[String], name: &str) -> Option<std::path::PathBuf> {
     })
 }
 
-pub fn app_labels(apps: &[crate::AppEntry], rows: &[AppRow], path: &[String]) -> Vec<AppLabel> {
+pub fn app_labels(
+    apps: &[flipper_host::AppEntry],
+    rows: &[AppRow],
+    path: &[String],
+) -> Vec<AppLabel> {
     rows.iter()
         .map(|row| match row {
             AppRow::Folder(name, count) => AppLabel {
@@ -113,14 +117,14 @@ pub fn app_trail(path: &[String]) -> String {
 pub const MANAGER_TITLE: &str = "App Manager";
 
 /// The trail over the manager's info page, under Settings where the manager lives.
-pub fn manager_info_trail(app: &crate::AppEntry) -> String {
+pub fn manager_info_trail(app: &flipper_host::AppEntry) -> String {
     format!("> {} > {MANAGER_TITLE} > {}", crate::menu::SETTINGS.title, app.name)
 }
 
 /// The manager's list: every installed app, flat, whatever folder it sits in, with
 /// its icon and the runtime tag beside it as the Apps list shows them so the two
 /// read alike.
-pub fn manager_labels(apps: &[crate::AppEntry]) -> Vec<AppLabel> {
+pub fn manager_labels(apps: &[flipper_host::AppEntry]) -> Vec<AppLabel> {
     apps.iter()
         .map(|app| AppLabel {
             label: app.name.clone(),
@@ -138,7 +142,7 @@ pub fn manager_labels(apps: &[crate::AppEntry]) -> Vec<AppLabel> {
 /// The size is what the entry published rather than anything measured, since nothing
 /// has been downloaded yet, and it is the number the confirmation will repeat.
 pub fn offer_labels(
-    offers: &[crate::catalogue::Listing],
+    offers: &[flipper_host::catalogue::Listing],
     roots: &[std::path::PathBuf],
 ) -> Vec<AppLabel> {
     offers
@@ -147,7 +151,7 @@ pub fn offer_labels(
             let what = if offer.present(roots) {
                 "installed".to_string()
             } else {
-                crate::app::human_size(offer.size)
+                flipper_host::app::human_size(offer.size)
             };
             AppLabel {
                 label: offer.name.clone(),
@@ -179,7 +183,7 @@ pub fn offer_notice(say: &str) -> Vec<AppLabel> {
 
 /// Where an app is, as the info page says it: the user's folder it sits in, or the
 /// fact that the image put it there, which is the fact that decides whether it can go.
-pub fn manager_location(app: &crate::AppEntry) -> String {
+pub fn manager_location(app: &flipper_host::AppEntry) -> String {
     if app.shipped() {
         return "Part of the image".into();
     }
@@ -193,8 +197,8 @@ pub fn manager_location(app: &crate::AppEntry) -> String {
 
 /// The info page: what the app is, where it is, and what it occupies, the total first
 /// and the parts under it in the dim tone. Parts that are zero are not rows.
-pub fn manager_info_rows(app: &crate::AppEntry) -> Vec<crate::detail::DetailRow> {
-    use crate::app::human_size;
+pub fn manager_info_rows(app: &flipper_host::AppEntry) -> Vec<crate::detail::DetailRow> {
+    use flipper_host::app::human_size;
     let fp = app.footprint();
     let pair = |label: &str, value: String, dim: bool| crate::detail::DetailRow {
         kind: 0,
@@ -247,9 +251,11 @@ pub enum Shop {
     #[default]
     Closed,
     /// A thread is fetching the index.
-    Opening(Job<Result<Vec<crate::catalogue::Listing>, crate::catalogue::Unavailable>>),
+    Opening(
+        Job<Result<Vec<flipper_host::catalogue::Listing>, flipper_host::catalogue::Unavailable>>,
+    ),
     /// What is on offer.
-    Open(Vec<crate::catalogue::Listing>),
+    Open(Vec<flipper_host::catalogue::Listing>),
     /// Asked, and the answer was no. Why is on the notice row that replaced the
     /// list, so it is not held twice.
     Shut,
@@ -287,7 +293,7 @@ pub struct AppList {
     /// so a file copied onto the device shows up without restarting this. Discovery
     /// is a directory listing and a stat per bundle, which is nothing next to opening
     /// a menu: a bundle is opened only the first time it is seen.
-    pub apps: Vec<crate::AppEntry>,
+    pub apps: Vec<flipper_host::AppEntry>,
     pub selected: i32,
     /// The folder the app list is showing, empty at the top. Apps live in folders
     /// under apps/ and the list browses them, so this is where Back goes to.
@@ -406,7 +412,7 @@ impl AppList {
     /// Opened from the menu: at the top, whatever folder was last looked in. The
     /// list is entered from the menu, and arriving deep inside it with no sign of
     /// where would read as a bug.
-    pub fn open(&mut self, apps: Vec<crate::AppEntry>) {
+    pub fn open(&mut self, apps: Vec<flipper_host::AppEntry>) {
         self.apps = apps;
         self.path.clear();
         self.selected = 0;
@@ -480,7 +486,7 @@ impl Manager {
                 // by a second one.
                 if !matches!(self.shop, Shop::Opening(_)) {
                     self.shop =
-                        Shop::Opening(Job::once("catalogue", crate::catalogue::fetch_index));
+                        Shop::Opening(Job::once("catalogue", flipper_host::catalogue::fetch_index));
                     self.offers = offer_notice("Looking for apps");
                     self.pickable = false;
                 }
@@ -524,7 +530,7 @@ impl Manager {
     }
 
     /// What the list shows, with the cursor kept on it.
-    pub fn view(&mut self, apps: &[crate::AppEntry]) -> ManagerView {
+    pub fn view(&mut self, apps: &[flipper_host::AppEntry]) -> ManagerView {
         let count = self.count(apps.len());
         clamp(&mut self.selected, &mut self.scroll, count);
         manager_view(apps, &self.offers, self.pickable, self.install, self.selected, self.scroll)
@@ -536,7 +542,7 @@ impl Manager {
 /// notice standing in for them: a notice occupies a row but is not a choice, and
 /// drawing the selection frame around it would say it was one.
 pub fn manager_view(
-    apps: &[crate::AppEntry],
+    apps: &[flipper_host::AppEntry],
     offers: &[AppLabel],
     pickable: bool,
     install: bool,
@@ -569,7 +575,7 @@ pub fn manager_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AppEntry;
+    use flipper_host::AppEntry;
     use std::path::PathBuf;
 
     fn app(name: &str, group: &[&str]) -> AppEntry {
@@ -636,7 +642,7 @@ mod tests {
         assert_eq!(rows[0].value, "AppImage");
         doom.runtime = "py".into();
         assert_eq!(manager_info_rows(&doom)[0].value, "py script");
-        doom.bundle = PathBuf::from(crate::app::SYSTEM).join("Doom.AppImage");
+        doom.bundle = PathBuf::from(flipper_host::app::SYSTEM).join("Doom.AppImage");
         assert_eq!(manager_location(&doom), "Part of the image");
     }
 

@@ -2,7 +2,7 @@
 //! one of the port's capability sets.
 
 use crate::popup::Choice;
-use crate::usb_pd::{Pick, Port};
+use flipper_sys::usb_pd::{Pick, Port};
 
 /// Charging the Flipper, then giving power with each set.
 pub fn choice(port: &Port) -> Choice {
@@ -31,7 +31,7 @@ pub fn pick(port: &Port, at: usize) -> Option<Pick> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb_pd::{Partner, Pdo, Role, Set};
+    use flipper_sys::usb_pd::{Partner, Pdo, Role, Set};
 
     /// The Flipper's three sets, as its device tree gives them.
     fn port(role: Role, partner: Option<Partner>) -> Port {

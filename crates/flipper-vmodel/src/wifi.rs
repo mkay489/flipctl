@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::cmd::output;
-use crate::theme::{count, metric};
-use crate::watch::Watch;
+use flipper_gfx::theme::{count, metric};
+use flipper_sys::cmd::output;
+use flipper_sys::watch::Watch;
 
 /// How often the scan list is re-read, from server.js's `wifi-scan` loop.
 const SCAN_EVERY: Duration = Duration::from_secs(5);
@@ -514,7 +514,7 @@ pub fn forget(name: &str) -> Result<(), String> {
 /// flips optimistically and must not wait on a process. A refusal here is a
 /// profile that has gone, which the next read of it reports anyway.
 pub fn set_autoconnect(name: &str, on: bool) {
-    crate::system::spawn_detached(&[
+    flipper_sys::system::spawn_detached(&[
         "nmcli",
         "connection",
         "modify",
@@ -532,7 +532,7 @@ pub fn set_autoconnect(name: &str, on: bool) {
 // arithmetic in the library, the Slint structs in whatever binary draws them.
 
 // The two the page shares with every other screen that measures its own strings.
-pub use crate::font::{fit, tw};
+pub use flipper_gfx::font::{fit, tw};
 
 /// The tallest a modal's frame can be: the cap on its bottom edge, less the
 /// margin its top would have at the very least, less the tab above it.
@@ -615,7 +615,7 @@ impl Layout {
 /// scrollbar on a list that fitted and clipped its last row.
 fn place(frame_w: i32, frame_h: i32, frame_x: i32, pad_b: i32) -> Layout {
     let modal_h = metric::WIFI_TAB_H + frame_h;
-    let top = (i32::from(crate::PANEL_H) - modal_h)
+    let top = (i32::from(flipper_gfx::PANEL_H) - modal_h)
         .div_euclid(2)
         .min(metric::WIFI_MODAL_MAX_BOT - modal_h)
         .max(metric::WIFI_MODAL_PAD);
@@ -675,7 +675,7 @@ pub fn saved_layout(names: &[String]) -> Layout {
     place(
         frame_w,
         frame_h,
-        (i32::from(crate::PANEL_W) - frame_w).div_euclid(2),
+        (i32::from(flipper_gfx::PANEL_W) - frame_w).div_euclid(2),
         metric::WIFI_SAVED_PAD_B,
     )
 }
@@ -851,7 +851,7 @@ const CONNECTED_TO: &str = "Connected to: ";
 /// below the toggle is hidden while the radio is off. There is nothing useful
 /// to do with them then, and offering them would be a lie about what the
 /// device can do at that moment.
-pub fn page_rows(net: &crate::net::Net) -> Vec<Row> {
+pub fn page_rows(net: &flipper_sys::net::Net) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut y = metric::WIFI_CONTAINER_Y;
     rows.push(page_row(
@@ -1187,7 +1187,7 @@ pub fn next_selectable(ok: &[bool], from: i32, dir: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::Net;
+    use flipper_sys::net::Net;
 
     #[test]
     fn only_a_wifi_device_waiting_for_a_password_is_refused() {
@@ -1302,7 +1302,7 @@ mod tests {
         let min = tw(SAVED_TAB) + 2 * metric::WIFI_TAB_PAD + metric::WIFI_SAVED_MIN_GAP;
         assert_eq!(short.frame_w, min);
         // Centred on the panel.
-        assert_eq!(short.frame_x, (i32::from(crate::PANEL_W) - short.frame_w) / 2);
+        assert_eq!(short.frame_x, (i32::from(flipper_gfx::PANEL_W) - short.frame_w) / 2);
 
         let long = saved_layout(&["A rather long network name".into()]);
         assert!(long.frame_w > short.frame_w);
@@ -1367,7 +1367,7 @@ mod tests {
         assert_eq!(rows[3].y - connected.y, metric::WIFI_ROW_H + 1);
         // Every row still clears the bottom of the panel.
         let last = rows.last().unwrap();
-        assert!(last.y + metric::WIFI_ROW_H < i32::from(crate::PANEL_H));
+        assert!(last.y + metric::WIFI_ROW_H < i32::from(flipper_gfx::PANEL_H));
     }
 
     #[test]

@@ -1,16 +1,16 @@
 //! The detail screens on the panel: their rows bound to the window, the 5G Modem
 //! page and the QR code drawn, and the outcomes only the shell can carry out.
-//! What the screens hold, show and do with a key is `flipper_ui::detail`.
+//! What the screens hold, show and do with a key is `flipper_vmodel::detail`.
 
 #[cfg(feature = "device")]
 use crate::menu;
 #[cfg(feature = "device")]
 use crate::panel::Key;
-pub use flipper_ui::detail::*;
-#[cfg(feature = "device")]
-use flipper_ui::menu::Detail;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
+pub use flipper_vmodel::detail::*;
+#[cfg(feature = "device")]
+use flipper_vmodel::menu::Detail;
 
 /// The commit this flipctl was built from, which `build.rs` records. In the QR
 /// rather than on the page.
@@ -75,8 +75,8 @@ pub fn eth_rows(rows: &[EthDetailRow]) -> slint::ModelRc<flipper_ui::ui::EthDeta
 
 /// Put the 5G Modem app's main page on its screen.
 pub fn apply_modem(screen: &flipper_ui::ui::Root, m: &ModemScreen) {
-    use flipper_ui::modem::Tone;
     use flipper_ui::ui::{ModemItem, ModemRun};
+    use flipper_vmodel::modem::Tone;
     let v = m.view();
     let selected = m.selected.min(v.items.len().saturating_sub(1));
     let px = |v: i32| v as f32;
@@ -104,7 +104,7 @@ pub fn apply_modem(screen: &flipper_ui::ui::Root, m: &ModemScreen) {
         screen.set_modem_bars_x(px(b.x));
         screen.set_modem_bars_y(px(b.y));
         screen.set_modem_bars_lit(i32::from(b.lit));
-        let signal = v.items.iter().position(|i| i.what == flipper_ui::modem::What::Signal);
+        let signal = v.items.iter().position(|i| i.what == flipper_vmodel::modem::What::Signal);
         screen.set_modem_bars_item(signal.map_or(-1, |i| i as i32));
     }
     screen.set_modem_message(v.message.as_str().into());

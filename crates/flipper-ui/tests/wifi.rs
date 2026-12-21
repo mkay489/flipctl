@@ -13,8 +13,8 @@ mod support;
 use flipper_ui::slint_render::{render_frame, FlipperSlintPlatform};
 use flipper_ui::theme;
 use flipper_ui::ui::{Root, Screen, WifiDetailRow, WifiNetRow, WifiRow};
-use flipper_ui::wifi::{self, Details, Family, Network, Saved};
 use flipper_ui::Surface;
+use flipper_vmodel::wifi::{self, Details, Family, Network, Saved};
 use slint::ComponentHandle;
 
 /// The same mapping `apply_wifi` does, and the reason it is repeated here rather

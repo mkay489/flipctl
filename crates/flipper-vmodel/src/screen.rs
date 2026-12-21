@@ -6,7 +6,7 @@
 //! test can hand a view model keys and read back what it asked for, with no window
 //! and nothing reaching the machine.
 
-use crate::key::FlipperKey;
+use flipper_gfx::key::FlipperKey;
 
 /// Something a view model asks the shell to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -85,14 +85,14 @@ pub enum Effect {
     Airplane(bool),
     DebugMode(bool),
     Led {
-        group: crate::leds::Group,
+        group: flipper_sys::leds::Group,
         value: u8,
     },
     AnimStep {
-        param: crate::net_leds::Param,
+        param: flipper_sys::net_leds::Param,
         up: bool,
     },
-    AnimPreview(crate::net_leds::Param),
+    AnimPreview(flipper_sys::net_leds::Param),
     AnimReset,
     Reboot,
     Shutdown,

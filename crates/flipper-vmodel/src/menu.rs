@@ -4,11 +4,11 @@
 //! What the menus read from the machine comes through [`Machine`], so a test can
 //! say what the machine has. Nothing here draws or knows what draws it.
 
-use crate::key::{FlipperKey, KeyEvent};
-use crate::leds::Group;
-use crate::net::Net;
-use crate::net_leds::Param;
 use crate::screen::{Ask, Effect, Outcome, Place};
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_sys::leds::Group;
+use flipper_sys::net::Net;
+use flipper_sys::net_leds::Param;
 
 /// What activating a row does.
 ///
@@ -278,7 +278,7 @@ pub trait Machine {
     fn profile_kind(&self) -> &'static str;
     /// The Network menu's `5G Modem` entries.
     fn modems(&self) -> Vec<crate::modem::Entry>;
-    fn ethernet(&self) -> crate::Ethernet;
+    fn ethernet(&self) -> flipper_sys::Ethernet;
     /// The capability set the USB-C port offers, short, or empty when it powers
     /// nothing.
     fn usb_power(&self) -> String;
@@ -297,24 +297,26 @@ pub struct System {
 
 impl Machine for System {
     fn boot(&self) -> bool {
-        crate::boot::available()
+        flipper_sys::boot::available()
     }
     fn apps(&self) -> bool {
         self.apps
     }
     fn flipctl2(&self) -> bool {
-        crate::old_flipctl_loader::available()
+        flipper_sys::old_flipctl_loader::available()
     }
     fn leds(&self) -> bool {
-        crate::leds::available()
+        flipper_sys::leds::available()
     }
     fn debug(&self) -> bool {
-        crate::settings::debug_mode()
+        flipper_sys::settings::debug_mode()
     }
     /// Read once.
     fn profile_kind(&self) -> &'static str {
         static KIND: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-        KIND.get_or_init(|| crate::boot::icon_key(&crate::sysinfo::booted_profile(), ""))
+        KIND.get_or_init(|| {
+            flipper_sys::boot::icon_key(&flipper_sys::sysinfo::booted_profile(), "")
+        })
     }
     /// Held between calls: the rows are asked for on every pass of the render
     /// loop, and each answer is a copy of every modem and a walk of
@@ -326,7 +328,7 @@ impl Machine for System {
         thread_local! {
             static HELD: std::cell::RefCell<Held> = const { std::cell::RefCell::new(None) };
         }
-        let generation = crate::modem_manager::generation();
+        let generation = flipper_sys::modem_manager::generation();
         HELD.with_borrow_mut(|held| match held {
             Some((at, read, entries))
                 if *at == generation && read.elapsed() < std::time::Duration::from_secs(1) =>
@@ -335,31 +337,31 @@ impl Machine for System {
             }
             _ => {
                 let entries = crate::modem::entries(
-                    &crate::modem_manager::modems(),
-                    crate::modem_manager::m2_blocked(),
+                    &flipper_sys::modem_manager::modems(),
+                    flipper_sys::modem_manager::m2_blocked(),
                 );
                 *held = Some((generation, std::time::Instant::now(), entries.clone()));
                 entries
             }
         })
     }
-    fn ethernet(&self) -> crate::Ethernet {
-        crate::status::ethernet()
+    fn ethernet(&self) -> flipper_sys::Ethernet {
+        flipper_sys::status::ethernet()
     }
     fn usb_power(&self) -> String {
-        crate::usb_pd::Port::read()
+        flipper_sys::usb_pd::Port::read()
             .filter(|p| p.powering())
             .and_then(|p| p.sets.get(p.selected).map(|s| s.short()))
             .unwrap_or_default()
     }
     fn led(&self, group: Group) -> Option<u8> {
-        crate::leds::read(group)
+        flipper_sys::leds::read(group)
     }
     fn anim(&self, p: Param) -> String {
-        crate::net_leds::label(p)
+        flipper_sys::net_leds::label(p)
     }
     fn anim_ends(&self, p: Param) -> (bool, bool) {
-        crate::net_leds::ends(p)
+        flipper_sys::net_leds::ends(p)
     }
 }
 
@@ -423,9 +425,9 @@ pub fn row_status(stat: &Stat, net: &Net, m: &dyn Machine) -> String {
         Stat::Airplane => toggle(net.airplane),
         Stat::DebugMode => toggle(m.debug()),
         Stat::Ethernet => match m.ethernet() {
-            crate::Ethernet::Real => "Connected".into(),
-            crate::Ethernet::Usb => "Connected (USB)".into(),
-            crate::Ethernet::Down => "Not connected".into(),
+            flipper_sys::Ethernet::Real => "Connected".into(),
+            flipper_sys::Ethernet::Usb => "Connected (USB)".into(),
+            flipper_sys::Ethernet::Down => "Not connected".into(),
         },
         Stat::Wifi => {
             if !net.wifi_enabled {
@@ -441,9 +443,10 @@ pub fn row_status(stat: &Stat, net: &Net, m: &dyn Machine) -> String {
         // Each entry's own, from the view.
         Stat::Modem => String::new(),
         Stat::UsbPower => m.usb_power(),
-        Stat::Led(group) => {
-            m.led(*group).map(|v| format!("< {} >", crate::leds::label(v))).unwrap_or_default()
-        }
+        Stat::Led(group) => m
+            .led(*group)
+            .map(|v| format!("< {} >", flipper_sys::leds::label(v)))
+            .unwrap_or_default(),
         Stat::Anim(p) => format!("< {} >", m.anim(*p)),
     }
 }
@@ -720,7 +723,7 @@ impl Nav {
     /// Keep the selection inside the viewport. Navigation wraps, so jumping from
     /// the last row to the first has to scroll all the way back.
     pub fn clamp(&mut self, m: &dyn Machine) {
-        let visible = crate::theme::count::LIST_VISIBLE_ROWS;
+        let visible = flipper_gfx::theme::count::LIST_VISIBLE_ROWS;
         let total = self.rows(m).len() as i32;
         self.scroll = self.scroll.clamp(
             (self.selected - visible + 1).max(0),
@@ -787,9 +790,9 @@ impl Nav {
             // An LED group steps through leds::STEPS. The chevron flashes only when
             // the value moved: at an end that chevron is not drawn.
             (Act::Led(group), _) if side => match m.led(*group) {
-                Some(now) if crate::leds::step(now, up) != now => {
+                Some(now) if flipper_sys::leds::step(now, up) != now => {
                     self.dirty = true;
-                    let value = crate::leds::step(now, up);
+                    let value = flipper_sys::leds::step(now, up);
                     vec![Outcome::Do(Effect::Led { group: *group, value }), chevron]
                 }
                 _ => vec![],
@@ -879,7 +882,7 @@ impl Nav {
         let visible = rows(menu, m);
         let modems = m.modems();
         let mut nth_modem = 0;
-        let scrolls = visible.len() > crate::theme::count::LIST_VISIBLE_ROWS as usize;
+        let scrolls = visible.len() > flipper_gfx::theme::count::LIST_VISIBLE_ROWS as usize;
         let items = visible
             .iter()
             .map(|r| {
@@ -980,8 +983,8 @@ mod tests {
         fn modems(&self) -> Vec<Entry> {
             self.modems.clone()
         }
-        fn ethernet(&self) -> crate::Ethernet {
-            crate::Ethernet::Down
+        fn ethernet(&self) -> flipper_sys::Ethernet {
+            flipper_sys::Ethernet::Down
         }
         fn usb_power(&self) -> String {
             String::new()

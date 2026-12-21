@@ -3,27 +3,8 @@
 //! Three consumers: flipperos-installer (size-critical, maskrom-loaded),
 //! flipper-boot-menu (Falcon initramfs) and flipctl, the system launcher.
 
-pub mod anim;
-pub mod apps;
-pub mod boot_menu;
-pub mod detail;
-pub mod dialog;
-pub mod dropdown;
-pub mod idle;
-pub mod keyboard;
-pub mod layout;
-pub mod mascot;
-pub mod menu;
-pub mod modem;
-pub mod old_flipctl_loader;
-pub mod popup;
-pub mod screen;
-pub mod switcher;
 #[cfg(feature = "tui")]
 pub mod tui;
-pub mod usb_power;
-pub mod wifi;
-pub mod wifi_page;
 
 /// The compiled .slint components.
 ///

@@ -10,8 +10,8 @@
 //! text and the title and hints are centred, and Slint cannot measure a string it is
 //! about to draw.
 
-use crate::font::{fit, tw, ROW_ACTIVE};
-use crate::theme::{metric, PANEL_H, PANEL_W};
+use flipper_gfx::font::{fit, tw, ROW_ACTIVE};
+use flipper_gfx::theme::{metric, PANEL_H, PANEL_W};
 
 /// What is being asked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

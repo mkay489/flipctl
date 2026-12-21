@@ -835,8 +835,10 @@ impl crate::panel::Shell {
                     Away::Deck => {
                         self.deck.before_switcher = self.deck.launched_from;
                         self.deck.swallow_release = Some(FlipperKey::AppSwitch);
-                        self.deck.switcher =
-                            Some(flipper_ui::switcher::Switcher::open(&self.deck.recents, true));
+                        self.deck.switcher = Some(flipper_vmodel::switcher::Switcher::open(
+                            &self.deck.recents,
+                            true,
+                        ));
                         self.deck.dirty = true;
                         self.router.show(&self.screen, Screen::Switcher);
                     }

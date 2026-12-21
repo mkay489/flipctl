@@ -1,7 +1,7 @@
 //! The Wi-Fi page's binding: its view model's outcomes carried out, and its view
 //! handed to the window as Slint's own structs.
 //!
-//! The page itself, keys to state to view, is `flipper_ui::wifi_page`, where a test
+//! The page itself, keys to state to view, is `flipper_vmodel::wifi_page`, where a test
 //! can drive it without a window. What is here is what only this binary has.
 
 #[cfg(feature = "device")]
@@ -10,9 +10,9 @@ use crate::panel::Key;
 use flipper_ui::theme::timing;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
-use flipper_ui::wifi::{DetailRow, NetRow, Row};
+use flipper_vmodel::wifi::{DetailRow, NetRow, Row};
 #[cfg(feature = "device")]
-use flipper_ui::wifi_page::{ModalRows, WifiView};
+use flipper_vmodel::wifi_page::{ModalRows, WifiView};
 #[cfg(feature = "device")]
 use std::time::Instant;
 

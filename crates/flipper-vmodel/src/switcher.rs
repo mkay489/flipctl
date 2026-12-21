@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::key::FlipperKey;
+use flipper_gfx::key::FlipperKey;
 
 /// One card frame: a rectangle and its four corner radii.
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
@@ -40,8 +40,8 @@ const fn frame(x: i32, y: i32, w: i32, h: i32, r: (i32, i32, i32, i32)) -> State
 }
 
 /// The panel, as numbers this module can do arithmetic with.
-const W: i32 = crate::theme::PANEL_W as i32;
-const H: i32 = crate::theme::PANEL_H as i32;
+const W: i32 = flipper_gfx::theme::PANEL_W as i32;
+const H: i32 = flipper_gfx::theme::PANEL_H as i32;
 /// A card is two pixels wider than the panel: its right edge runs off the screen,
 /// which is what makes it read as a window onto an app rather than a box.
 const CARD_W: i32 = W + 2;
@@ -59,7 +59,7 @@ const CARD_W: i32 = W + 2;
 const STRIP_MIN: i32 = BAR_H + 6;
 const FOCUS_H: i32 = H * 55 / 100;
 /// The panel less the soft-button row.
-const AREA: i32 = H - crate::theme::metric::BUTTON_H;
+const AREA: i32 = H - flipper_gfx::theme::metric::BUTTON_H;
 /// How many cards below the focus have geometry: a fourth strip would fall under
 /// the floor.
 const BELOW_MAX: i32 = 2;

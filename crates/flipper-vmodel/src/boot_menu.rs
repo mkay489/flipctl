@@ -11,13 +11,13 @@
 //! Nothing here mentions Slint. `view()` returns plain data, which each binary maps
 //! onto its own compiled components.
 
-use crate::job::{Job, Poll};
+use flipper_sys::job::{Job, Poll};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::boot::{self, Kernels, Listing, Profile, Space};
-use crate::key::{FlipperKey, KeyEvent};
-use crate::theme::{metric::SPIN_FRAMES, timing::SPIN_FRAME_MS};
+use flipper_gfx::key::{FlipperKey, KeyEvent};
+use flipper_gfx::theme::{metric::SPIN_FRAMES, timing::SPIN_FRAME_MS};
+use flipper_sys::boot::{self, Kernels, Listing, Profile, Space};
 
 /// How often the partition table is compared against the one the list was read from.
 const PARTS_POLL: Duration = Duration::from_millis(500);
@@ -174,7 +174,7 @@ pub struct PopupLine {
 /// their eyes. Measured across all of them once, so the frame is the size it needs and
 /// then stays put.
 fn widest_value(p: &Profile) -> u16 {
-    use crate::font::TITLE;
+    use flipper_gfx::font::TITLE;
     let kernels = p.entries.iter().map(|e| if e.short.is_empty() { &e.version } else { &e.short });
     let tables = boot::VIDEO_OUT
         .iter()
@@ -221,7 +221,7 @@ fn gpio_summary(on: &[bool]) -> String {
 
 /// How tall a popup line of each kind is, matching what boot.slint draws.
 fn line_h(kind: i32) -> f32 {
-    use crate::theme::metric::{POPUP_LINE_H, POPUP_ROW_H};
+    use flipper_gfx::theme::metric::{POPUP_LINE_H, POPUP_ROW_H};
     if kind == 0 {
         POPUP_LINE_H as f32
     } else {
@@ -344,12 +344,14 @@ pub struct View {
 /// The heart or the medium badge sits right after the name, so it is part of what has to
 /// fit; only one of the two is ever drawn.
 pub fn status_fits(label: &str, status: &str, auto: bool, medium: boot::Medium) -> bool {
-    status.is_empty() || crate::font::tw(label) <= label_room(status, auto, medium)
+    status.is_empty() || flipper_gfx::font::tw(label) <= label_room(status, auto, medium)
 }
 
 /// How wide a row's label can be with `status` drawn beside it.
 fn label_room(status: &str, auto: bool, medium: boot::Medium) -> i32 {
-    use crate::theme::metric::{BOOT_ICON_BOX_W, BOOT_SD_W, BOOT_TEXT_GAP, ICON_PAD, STATUS_PAD_R};
+    use flipper_gfx::theme::metric::{
+        BOOT_ICON_BOX_W, BOOT_SD_W, BOOT_TEXT_GAP, ICON_PAD, STATUS_PAD_R,
+    };
 
     let badge = if auto {
         BADGE_GAP + HEART_W
@@ -359,7 +361,12 @@ fn label_room(status: &str, auto: bool, medium: boot::Medium) -> i32 {
         0
     };
     let label_x = ICON_PAD + BOOT_ICON_BOX_W + BOOT_TEXT_GAP;
-    crate::PANEL_W as i32 - label_x - badge - GAP - crate::font::tw(status) - STATUS_PAD_R
+    flipper_gfx::PANEL_W as i32
+        - label_x
+        - badge
+        - GAP
+        - flipper_gfx::font::tw(status)
+        - STATUS_PAD_R
 }
 
 /// What a failed profile's row says in place of when it was last used.
@@ -641,7 +648,7 @@ impl BootMenu {
     /// the tool waits out a load that is still in flight before discarding what lands.
     fn discard_arm(&mut self) {
         if self.holding || self.arming.is_some() {
-            crate::logline!("boot menu      something changed, discarding the loaded image");
+            flipper_log::logline!("boot menu      something changed, discarding the loaded image");
             boot::disarm();
         }
         self.arming = None;
@@ -677,7 +684,7 @@ impl BootMenu {
         if self.popup.is_some() || self.booting.is_some() || self.pending.is_some() {
             return;
         }
-        crate::logline!("boot menu      the drives changed, reading them again");
+        flipper_log::logline!("boot menu      the drives changed, reading them again");
         self.keep = self.selected_profile().map(|p| (p.name.clone(), p.dev.clone()));
         let again = Self::open(self.visible, self.auto_start, self.kernels);
         self.pending = again.pending;
@@ -694,7 +701,7 @@ impl BootMenu {
     /// different profile, since a card carries its own, and that one is loaded in its
     /// place; where it names the same one, there is nothing to do.
     pub fn reread(&mut self) {
-        crate::logline!("boot menu      reading the drives again");
+        flipper_log::logline!("boot menu      reading the drives again");
         let again = Self::open(self.visible, self.auto_start, self.kernels);
         self.profiles = Vec::new();
         self.first = None;
@@ -1029,7 +1036,7 @@ impl BootMenu {
                 .zip(on)
                 .filter_map(|((_, label, _), &set)| set.then_some(*label))
                 .collect();
-            crate::logline!(
+            flipper_log::logline!(
                 "boot menu      {} GPIO header is to be [{}]",
                 p.name,
                 names.join(", ")
@@ -1037,7 +1044,7 @@ impl BootMenu {
         }
         if let Some(at) = video {
             let label = boot::VIDEO_OUT.get(at).map_or("", |(_, label)| label);
-            crate::logline!(
+            flipper_log::logline!(
                 "boot menu      {} video out is to be {label} on {} entr{}",
                 p.name,
                 p.entries.len(),
@@ -1046,14 +1053,14 @@ impl BootMenu {
         }
         if let Some(at) = ram {
             let label = boot::RAM.get(at).map_or("", |(_, label)| label);
-            crate::logline!("boot menu      {} is to boot with {label} of RAM", p.name);
+            flipper_log::logline!("boot menu      {} is to boot with {label} of RAM", p.name);
         }
         if let Some(at) = swap {
             let label = boot::SWAP.get(at).copied().unwrap_or("");
-            crate::logline!("boot menu      {} swap is to be {label}", p.name);
+            flipper_log::logline!("boot menu      {} swap is to be {label}", p.name);
         }
         if let Some(e) = &entry {
-            crate::logline!("boot menu      {} is to boot {}", p.name, e.id);
+            flipper_log::logline!("boot menu      {} is to boot {}", p.name, e.id);
         }
         let job = Job::once("boot-config", move || {
             let done = video
@@ -1140,7 +1147,7 @@ impl BootMenu {
                 // is wrong: 8.0GB in the log against 4.2GB on the panel is one
                 // subvolume sharing half its extents with the profile it was
                 // stamped from, not a bug.
-                crate::logline!(
+                flipper_log::logline!(
                     "boot           size {} in {:.3}s: {} exclusive, {} apparent",
                     name,
                     at.elapsed().as_secs_f64(),
@@ -1208,7 +1215,7 @@ impl BootMenu {
         self.popup = None;
         self.space_job = None;
         self.space_key = None;
-        crate::logline!(
+        flipper_log::logline!(
             "boot menu      boot {} ({}) on {}",
             p.name,
             p.entries.first().map_or("no kernel", |e| e.id.as_str()),
@@ -1235,7 +1242,9 @@ impl BootMenu {
         let job = Job::once("boot-now", move || {
             if let Some(arm) = arming {
                 if !matches!(arm.wait(ARM_WAIT), Poll::Ready(_)) {
-                    crate::logline!("boot menu      gave up waiting for the arm, booting anyway");
+                    flipper_log::logline!(
+                        "boot menu      gave up waiting for the arm, booting anyway"
+                    );
                 }
             }
             boot::boot_now(&p)
@@ -1272,7 +1281,7 @@ impl BootMenu {
         if let Some(job) = self.pending.as_ref() {
             match job.poll() {
                 Poll::Ready(listing) => {
-                    crate::logline!(
+                    flipper_log::logline!(
                         "boot menu      {} profiles, {} entries{}",
                         listing.profiles.len(),
                         listing.profiles.iter().map(|p| p.entries.len()).sum::<usize>(),
@@ -1282,8 +1291,8 @@ impl BootMenu {
                             format!(
                                 ", {} below {}.{} not shown",
                                 listing.hidden,
-                                crate::boot::MIN_KERNEL.0,
-                                crate::boot::MIN_KERNEL.1
+                                flipper_sys::boot::MIN_KERNEL.0,
+                                flipper_sys::boot::MIN_KERNEL.1
                             )
                         }
                     );
@@ -1319,7 +1328,7 @@ impl BootMenu {
                     {
                         self.started = Some(Instant::now());
                         if let Some(p) = self.first.and_then(|at| self.profiles.get(at)) {
-                            crate::logline!(
+                            flipper_log::logline!(
                                 "boot menu      countdown {}s to {} ({})",
                                 TIMEOUT.as_secs(),
                                 p.name,
@@ -1373,7 +1382,7 @@ impl BootMenu {
                     let holding = match res {
                         Ok(holding) => holding,
                         Err(e) => {
-                            crate::logline!("boot menu      arming failed: {e}");
+                            flipper_log::logline!("boot menu      arming failed: {e}");
                             false
                         }
                     };
@@ -1387,7 +1396,7 @@ impl BootMenu {
                     if let (None, Some(took)) = (self.cheap, took) {
                         if let Some(cheap) = cheap_from(holding, took) {
                             self.cheap = Some(cheap);
-                            crate::logline!(
+                            flipper_log::logline!(
                                 "boot menu      loading took {}ms, {}",
                                 took.as_millis(),
                                 if cheap {
@@ -1420,13 +1429,13 @@ impl BootMenu {
         if let Some(Popup::Busy(what, Some(job))) = self.popup.as_ref() {
             match job.poll() {
                 Poll::Ready(Ok(rebooting)) => {
-                    crate::logline!("boot action    {what} done, rebooting={rebooting}");
+                    flipper_log::logline!("boot action    {what} done, rebooting={rebooting}");
                     acted = true;
                     self.popup = if rebooting {
                         // The popup only says the machine is going down; this is what
                         // sends it. The running root is the copy the reset moved
                         // aside, so the fresh profile is reachable no other way.
-                        self.rebooting = Some(crate::system::reboot());
+                        self.rebooting = Some(flipper_sys::system::reboot());
                         Some(Popup::Busy("Rebooting".into(), None))
                     } else {
                         restart_read = true;
@@ -1435,7 +1444,7 @@ impl BootMenu {
                     moved = true;
                 }
                 Poll::Ready(Err(e)) => {
-                    crate::logline!("boot action    {what} failed: {e}");
+                    flipper_log::logline!("boot action    {what} failed: {e}");
                     acted = true;
                     self.popup = Some(Popup::Said(e));
                     moved = true;
@@ -1454,7 +1463,7 @@ impl BootMenu {
         if let Some(job) = self.rebooting.as_ref() {
             match job.poll() {
                 Poll::Ready(reason) => {
-                    crate::logline!("boot action    reboot refused: {reason}");
+                    flipper_log::logline!("boot action    reboot refused: {reason}");
                     self.rebooting = None;
                     self.popup = Some(Popup::Said("Reboot refused".into()));
                     restart_read = true;
@@ -1485,7 +1494,7 @@ impl BootMenu {
                 self.started = None;
                 self.cancelled = true;
                 if let Some(at) = self.first {
-                    crate::logline!("boot menu      countdown done");
+                    flipper_log::logline!("boot menu      countdown done");
                     self.selected = at as i32;
                     self.boot_selected();
                 }
@@ -1503,11 +1512,11 @@ impl BootMenu {
         let said = match self.booting.as_ref() {
             Some((label, job)) => match job.poll() {
                 Poll::Ready(Err(e)) => {
-                    crate::logline!("boot menu      boot refused: {e}");
+                    flipper_log::logline!("boot menu      boot refused: {e}");
                     Some(e)
                 }
                 Poll::Ready(Ok(true)) => {
-                    crate::logline!("boot menu      dry run: {label} loaded and unloaded");
+                    flipper_log::logline!("boot menu      dry run: {label} loaded and unloaded");
                     Some(format!("{label}: loaded OK (dry run)"))
                 }
                 // Handing over, or the thread is gone: nothing left to say.
@@ -1559,7 +1568,7 @@ impl BootMenu {
                 // A failed profile keeps its mark and gives up the end of its name instead.
                 let (label, status) = if p.failed() {
                     let room = label_room(FAILED, p.auto_boot, p.medium);
-                    (crate::font::fit(&label, room), FAILED.to_string())
+                    (flipper_gfx::font::fit(&label, room), FAILED.to_string())
                 } else if status_fits(&label, &last_used, p.auto_boot, p.medium) {
                     (label, last_used.clone())
                 } else {
@@ -1812,11 +1821,11 @@ impl BootMenu {
         // fit under the band: what a tool said is one line of any length, and a
         // profile name can be as long as the frame.
         if !message.is_empty() {
-            use crate::theme::metric::{
+            use flipper_gfx::theme::metric::{
                 POPUP_BODY_PAD, POPUP_HDR_H, POPUP_LINE_H, POPUP_MAX_W, POPUP_PAD_H,
             };
             let budget = POPUP_MAX_W - 12 - 2 * POPUP_PAD_H;
-            let room = (i32::from(crate::theme::PANEL_H) - POPUP_HDR_H - 2 * POPUP_BODY_PAD)
+            let room = (i32::from(flipper_gfx::theme::PANEL_H) - POPUP_HDR_H - 2 * POPUP_BODY_PAD)
                 / POPUP_LINE_H
                 - i32::from(!button.is_empty());
             let mut wrapped: Vec<String> = Vec::new();
@@ -1825,7 +1834,7 @@ impl BootMenu {
                 if left == 0 {
                     break;
                 }
-                wrapped.extend(crate::font::wrap(line, budget, left));
+                wrapped.extend(flipper_gfx::font::wrap(line, budget, left));
             }
             message = wrapped;
         }
@@ -1855,11 +1864,12 @@ impl BootMenu {
         // change width as the window moves.
         let total = lines.len();
         let shown = if lines.iter().all(|l| l.kind != 0) {
-            use crate::theme::metric::{
+            use flipper_gfx::theme::metric::{
                 POPUP_BODY_PAD, POPUP_HDR_BARE_H, POPUP_HDR_H, POPUP_ROW_H,
             };
             let hdr = if show_size { POPUP_HDR_H } else { POPUP_HDR_BARE_H };
-            let fit = (i32::from(crate::theme::PANEL_H) - hdr - 2 * POPUP_BODY_PAD) / POPUP_ROW_H;
+            let fit =
+                (i32::from(flipper_gfx::theme::PANEL_H) - hdr - 2 * POPUP_BODY_PAD) / POPUP_ROW_H;
             total.min(fit.max(1) as usize)
         } else {
             total
@@ -1870,8 +1880,8 @@ impl BootMenu {
             _ => boot::display_name(&profile.name).replace(['[', ']'], ""),
         };
         let popup_w = {
-            use crate::font::{ROW_ACTIVE, TITLE};
-            use crate::theme::metric::{POPUP_MAX_W, POPUP_PAD_H, SIZE_GAP};
+            use flipper_gfx::font::{ROW_ACTIVE, TITLE};
+            use flipper_gfx::theme::metric::{POPUP_MAX_W, POPUP_PAD_H, SIZE_GAP};
 
             let size_line = TITLE.text_width("Size:")
                 + SIZE_GAP as u16
@@ -1915,7 +1925,8 @@ impl BootMenu {
                 body = body.max(TITLE.text_width(&button));
             }
             let size_line = if show_size { size_line } else { 0 };
-            let gutter = if shown < total { crate::theme::metric::POPUP_GUTTER as u16 } else { 0 };
+            let gutter =
+                if shown < total { flipper_gfx::theme::metric::POPUP_GUTTER as u16 } else { 0 };
             let widest = size_line.max(name_line).max(body + 2 * POPUP_PAD_H as u16 + gutter);
             f32::from((widest + 12).min(POPUP_MAX_W as u16))
         };
@@ -1962,7 +1973,7 @@ impl BootMenu {
                 // to hold every frame without the line reflowing between them.
                 let w = ["-", "\\", "|", "/"]
                     .iter()
-                    .map(|f| crate::font::TITLE.text_width(f))
+                    .map(|f| flipper_gfx::font::TITLE.text_width(f))
                     .max()
                     .unwrap_or(0);
                 f32::from(w)
@@ -2151,7 +2162,7 @@ mod tests {
     /// A tool's error is one long line; the popup wraps it inside the widest frame.
     #[test]
     fn a_long_error_wraps_inside_the_popup() {
-        use crate::theme::metric::{POPUP_MAX_W, POPUP_PAD_H};
+        use flipper_gfx::theme::metric::{POPUP_MAX_W, POPUP_PAD_H};
         let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern);
         menu.profiles = vec![failed("@Basic__Basic-clone__")];
         menu.popup = Some(Popup::Said(
@@ -2162,7 +2173,7 @@ mod tests {
         let view = menu.view();
         assert!(view.popup_message.len() > 1, "{:?}", view.popup_message);
         for line in &view.popup_message {
-            assert!(crate::font::tw(line) <= POPUP_MAX_W - 12 - 2 * POPUP_PAD_H, "{line}");
+            assert!(flipper_gfx::font::tw(line) <= POPUP_MAX_W - 12 - 2 * POPUP_PAD_H, "{line}");
         }
         assert!(!view.popup_message.concat().contains(".."), "{:?}", view.popup_message);
     }

@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use flipper_ui::screen::{Effect, Outcome};
 use flipper_ui::theme::timing;
 use flipper_ui::ui::Screen;
+use flipper_vmodel::screen::{Effect, Outcome};
 
 use crate::dialog::{Dialog, DialogAct, KbFor, DIALOG_MAX_LINES, DIALOG_TEXT_W, KB_WARNING_W};
 use crate::panel::Shell;
@@ -35,8 +35,10 @@ impl Shell {
                     Some(Dialog { lines, left: "", right: "", act: DialogAct::Notice(icon) });
             }
             Outcome::Passphrase { ssid, error, whole } => {
-                self.keyboard.input =
-                    Some(flipper_ui::keyboard::TextInput::new(&format!("Password for {ssid}"), ""));
+                self.keyboard.input = Some(flipper_vmodel::keyboard::TextInput::new(
+                    &format!("Password for {ssid}"),
+                    "",
+                ));
                 self.keyboard.purpose = KbFor::Passphrase { ssid, error };
                 // More than the keyboard's two lines can hold is read in full
                 // first, over it.
@@ -60,7 +62,7 @@ impl Shell {
             }
             Outcome::Open(place) => self.open(place),
             Outcome::Card(title) => {
-                self.deck.recents.open(title, flipper_ui::switcher::Kind::Screen)
+                self.deck.recents.open(title, flipper_vmodel::switcher::Kind::Screen)
             }
             Outcome::Ask(ask) => self.ask(ask),
             Outcome::Moved => self.show_detail(),
@@ -91,7 +93,7 @@ impl Shell {
         }
         match effect {
             Effect::WifiRadio(on) => self.net.set_wifi_enabled(on),
-            Effect::WifiAutojoin { name, on } => flipper_ui::wifi::set_autoconnect(&name, on),
+            Effect::WifiAutojoin { name, on } => flipper_vmodel::wifi::set_autoconnect(&name, on),
             Effect::Wifi(write) => self.wifi_page.run(write),
             Effect::Airplane(on) => {
                 self.net.set_airplane(on);
@@ -117,7 +119,7 @@ impl Shell {
             Effect::Shutdown => {
                 flipper_ui::system::shutdown();
             }
-            Effect::Flipctl2 => flipper_ui::old_flipctl_loader::start(),
+            Effect::Flipctl2 => flipper_sys::old_flipctl_loader::start(),
         }
     }
 }

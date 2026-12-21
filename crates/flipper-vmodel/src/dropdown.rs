@@ -11,8 +11,8 @@
 //! about to draw, and a centred value is a measurement. What the component gets is
 //! a string already cut to fit and the x it starts at.
 
-use crate::font::{fit, tw};
-use crate::theme::{metric, PANEL_W};
+use flipper_gfx::font::{fit, tw};
+use flipper_gfx::theme::{metric, PANEL_W};
 
 /// A chip showing one of a set of values, which left and right cycle through.
 pub const CHIP: i32 = 0;
@@ -393,7 +393,7 @@ mod narrow_chip {
     /// came to when the page was laid out by hand.
     const PORTRAIT_CHIP: i32 = 62;
     /// A portrait page, the panel read the long way up.
-    const PORTRAIT_PAGE: i32 = crate::PANEL_H as i32;
+    const PORTRAIT_PAGE: i32 = flipper_gfx::PANEL_H as i32;
 
     #[test]
     fn a_row_fits_its_value_to_its_own_chip() {

@@ -14,7 +14,7 @@ pub struct Anim {
 
 /// The Desktop profile's idle screen.
 pub const LINUX_HOME_SCREEN_ANIMATION: Anim = include!(
-    "../assets/animations/linux_home_screen_animation/linux_home_screen_animation_strip.rs"
+    "../../flipper-ui/assets/animations/linux_home_screen_animation/linux_home_screen_animation_strip.rs"
 );
 
 impl Anim {

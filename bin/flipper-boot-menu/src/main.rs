@@ -20,14 +20,15 @@ use std::os::unix::process::CommandExt;
 use std::time::{Duration, Instant};
 
 use flipper_ui::boot::Kernels;
-use flipper_ui::boot_menu::{AutoStart, BootMenu, Outcome, View as BootView};
 use flipper_ui::evdev::{EvdevSource, TouchpadSource};
 use flipper_ui::haptic::Haptic;
 use flipper_ui::kms::KmsSink;
 use flipper_ui::slint_render::{render_into, FlipperSlintPlatform};
 use flipper_ui::theme::count::BOOT_VISIBLE_ROWS;
 use flipper_ui::tui::{text::Rules, Terminal, TerminalEvent};
-use flipper_ui::{keyboard, Frame, FrameSink, InputSource, PANEL_H, PANEL_W};
+use flipper_ui::{Frame, FrameSink, InputSource, PANEL_H, PANEL_W};
+use flipper_vmodel::boot_menu::{AutoStart, BootMenu, Outcome, View as BootView};
+use flipper_vmodel::keyboard;
 use slint::ComponentHandle;
 
 slint::include_modules!();

@@ -17,18 +17,18 @@ use std::time::{Duration, Instant};
 /// Both live in the same stack, so the switcher does not have to know the
 /// difference; this is the one place that does.
 pub(crate) fn launch_card(
-    recents: &mut flipper_ui::switcher::Recents,
+    recents: &mut flipper_vmodel::switcher::Recents,
     nav: &mut menu::Nav,
     name: &str,
-    kind: flipper_ui::switcher::Kind,
+    kind: flipper_vmodel::switcher::Kind,
 ) -> Option<flipper_ui::ui::Screen> {
     use flipper_ui::ui::Screen;
-    if kind == flipper_ui::switcher::Kind::App {
+    if kind == flipper_vmodel::switcher::Kind::App {
         // An app's card is answered where its session is, by the compositor host or
         // by the console. Reaching here means the process is gone: the app was
         // started and is still waiting on a question, so going back to it means
         // going back to where the question is, which is the list.
-        recents.open(name, flipper_ui::switcher::Kind::App);
+        recents.open(name, flipper_vmodel::switcher::Kind::App);
         return Some(Screen::Apps);
     }
     if name == MANAGER_TITLE {
@@ -95,7 +95,7 @@ pub(crate) fn front_card(
 /// card's picture is what the user last saw of it, and a card with no picture is a
 /// white rectangle with a name on it.
 pub(crate) fn stash_front(
-    recents: &mut flipper_ui::switcher::Recents,
+    recents: &mut flipper_vmodel::switcher::Recents,
     front: Option<String>,
     frame: &[flipper_ui::pixel::Gray8],
 ) {
@@ -105,7 +105,9 @@ pub(crate) fn stash_front(
 }
 
 /// The panel as it stands, kept as a card's thumbnail.
-pub(crate) fn snapshot_of(frame: &[flipper_ui::pixel::Gray8]) -> flipper_ui::switcher::Snapshot {
+pub(crate) fn snapshot_of(
+    frame: &[flipper_ui::pixel::Gray8],
+) -> flipper_vmodel::switcher::Snapshot {
     std::sync::Arc::new(frame.iter().map(|p| p.0).collect())
 }
 
@@ -129,8 +131,8 @@ pub(crate) fn grey_image(grey: &[u8], w: u16, h: u16) -> slint::Image {
 /// addresses kept being recycled, which at ten cards a second is always. Holding the
 /// `Arc` keeps the address alive, so identity means what it says.
 pub(crate) fn card_of(
-    p: &flipper_ui::switcher::Placed,
-    cache: &mut Vec<(flipper_ui::switcher::Snapshot, slint::Image)>,
+    p: &flipper_vmodel::switcher::Placed,
+    cache: &mut Vec<(flipper_vmodel::switcher::Snapshot, slint::Image)>,
 ) -> flipper_ui::ui::SwitchCard {
     use flipper_ui::theme::{PANEL_H, PANEL_W};
 
@@ -179,12 +181,12 @@ pub(crate) fn card_of(
 pub(crate) struct Deck {
     /// The switcher's own stack, which outlives any one switcher session, and the
     /// session itself while it is open.
-    pub(crate) recents: flipper_ui::switcher::Recents,
-    pub(crate) switcher: Option<flipper_ui::switcher::Switcher>,
+    pub(crate) recents: flipper_vmodel::switcher::Recents,
+    pub(crate) switcher: Option<flipper_vmodel::switcher::Switcher>,
     /// Snapshots turned into images, keyed by the buffer they came from: an
     /// animation asks for the same four images thirty times a second, and building
     /// them each time would allocate a megabyte a frame for nothing.
-    pub(crate) card_images: Vec<(flipper_ui::switcher::Snapshot, slint::Image)>,
+    pub(crate) card_images: Vec<(flipper_vmodel::switcher::Snapshot, slint::Image)>,
     /// The screen the deck was opened over, to go back to when it is dismissed.
     /// Leaving always landed on the menu, which is a level above the Apps list and so
     /// not where the user was: dismissing a deck should undo opening it and nothing
@@ -224,7 +226,7 @@ impl crate::panel::Shell {
         if let Some(sw) = self.deck.switcher.as_mut() {
             self.deck.dirty = true;
             match sw.key(event.key) {
-                Some(flipper_ui::switcher::Action::Close) => {
+                Some(flipper_vmodel::switcher::Action::Close) => {
                     eprintln!("switcher       closing back to {:?}", self.deck.before_switcher);
                     self.deck.switcher = None;
                     // Back to the screen the deck was opened over. Nothing is
@@ -243,7 +245,7 @@ impl crate::panel::Shell {
                         },
                     );
                 }
-                Some(flipper_ui::switcher::Action::Launch(name, kind)) => {
+                Some(flipper_vmodel::switcher::Action::Launch(name, kind)) => {
                     self.deck.switcher = None;
                     // A card for an app that is still being installed has nothing to
                     // launch: what it leads back to is the log.
@@ -259,7 +261,7 @@ impl crate::panel::Shell {
                     }
                     self.mgr.dirty |= name == MANAGER_TITLE;
                 }
-                Some(flipper_ui::switcher::Action::Kill(name, _)) => {
+                Some(flipper_vmodel::switcher::Action::Kill(name, _)) => {
                     // Dropping the session signals the app's process group, so a
                     // game and the self that launched it go together. The host
                     // compositor stays up for the other apps, so its output and
@@ -340,7 +342,7 @@ impl crate::panel::Shell {
         // without being launched sat in the second slot: the very slot the
         // focus starts on, which made every switch land back on it.
         if let Some(name) = front.as_deref() {
-            let kind = self.deck.recents.kind(name).unwrap_or(flipper_ui::switcher::Kind::App);
+            let kind = self.deck.recents.kind(name).unwrap_or(flipper_vmodel::switcher::Kind::App);
             self.deck.recents.open(name, kind);
         }
         stash_front(&mut self.deck.recents, front, &self.frame);
@@ -355,7 +357,8 @@ impl crate::panel::Shell {
         };
         eprintln!("switcher       opened over {:?}", self.deck.before_switcher);
         self.deck.swallow_release = Some(FlipperKey::AppSwitch);
-        self.deck.switcher = Some(flipper_ui::switcher::Switcher::open(&self.deck.recents, on_top));
+        self.deck.switcher =
+            Some(flipper_vmodel::switcher::Switcher::open(&self.deck.recents, on_top));
         self.deck.dirty = true;
         self.press.cancel();
         self.router.show(&self.screen, Screen::Switcher);
@@ -438,7 +441,7 @@ impl crate::panel::Shell {
     pub(crate) fn switcher_tick(&mut self) -> Turn {
         if let Some(sw) = self.deck.switcher.as_mut() {
             match sw.tick() {
-                Some(flipper_ui::switcher::Action::Launch(name, kind)) => {
+                Some(flipper_vmodel::switcher::Action::Launch(name, kind)) => {
                     self.deck.switcher = None;
                     // A hosted app has been drawing all along on its own output, so
                     // bringing it back is naming it: the next turn of the loop reads
@@ -474,7 +477,7 @@ impl crate::panel::Shell {
                     }
                     self.mgr.dirty |= name == MANAGER_TITLE;
                 }
-                Some(flipper_ui::switcher::Action::Close) => {
+                Some(flipper_vmodel::switcher::Action::Close) => {
                     eprintln!(
                         "switcher       closing back to {:?} (tick)",
                         self.deck.before_switcher
@@ -491,7 +494,7 @@ impl crate::panel::Shell {
                         },
                     );
                 }
-                Some(flipper_ui::switcher::Action::Kill(name, _)) => {
+                Some(flipper_vmodel::switcher::Action::Kill(name, _)) => {
                     // Dropping the session signals the app's process group, so a game
                     // and the self that launched it go together. The host compositor
                     // stays up, and its output is released just below.

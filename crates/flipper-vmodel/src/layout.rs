@@ -3,8 +3,8 @@
 //! The .slint components mirror these rules inline; the tests here are what stop
 //! the two drifting.
 
-use crate::theme::metric;
-use crate::FlipperKey;
+use flipper_gfx::theme::metric;
+use flipper_gfx::FlipperKey;
 
 /// The column a hosted app's gauge bar starts in, given its own label.
 ///
@@ -75,7 +75,7 @@ fn menu_status_end(scrolls: bool) -> i32 {
 /// A label's width in the wider of its two faces, so a cut made to it holds whether
 /// the row is selected or not and does not jump when it is.
 fn label_width(label: &str) -> i32 {
-    use crate::font::{ROW, ROW_ACTIVE};
+    use flipper_gfx::font::{ROW, ROW_ACTIVE};
     i32::from(ROW.text_width(label).max(ROW_ACTIVE.text_width(label)))
 }
 
@@ -83,7 +83,7 @@ fn label_width(label: &str) -> i32 {
 /// tag after it. MenuLine draws the status right-aligned whatever its length, so a
 /// long Wi-Fi network name drew over the label.
 pub fn menu_status_room(label: &str, tag: &str, icon: bool, scrolls: bool) -> i32 {
-    use crate::font::ROW;
+    use flipper_gfx::font::ROW;
     let mut used = menu_label_x(icon) + label_width(label) + metric::LABEL_TAG_GAP;
     if !tag.is_empty() {
         used += i32::from(ROW.text_width(tag)) + metric::LABEL_TAG_GAP;
@@ -93,14 +93,14 @@ pub fn menu_status_room(label: &str, tag: &str, icon: bool, scrolls: bool) -> i3
 
 /// A menu row's status cut to the room it has, ending in ".." when it had to.
 pub fn menu_status(status: &str, room: i32) -> String {
-    use crate::font::ROW;
+    use flipper_gfx::font::ROW;
     cut(status, room, |s| i32::from(ROW.text_width(s)))
 }
 
 /// A menu row's label cut short of its tag and status, ending in ".." when it had
 /// to, for a list whose status is the part that must stay whole: an app's size.
 pub fn menu_label(label: &str, tag: &str, status: &str, icon: bool, scrolls: bool) -> String {
-    use crate::font::ROW;
+    use flipper_gfx::font::ROW;
     let mut room = menu_status_end(scrolls) - menu_label_x(icon);
     if !status.is_empty() {
         room -= i32::from(ROW.text_width(status)) + metric::LABEL_TAG_GAP;
@@ -134,7 +134,7 @@ fn cut(text: &str, room: i32, width: impl Fn(&str) -> i32) -> String {
 #[cfg(test)]
 mod menu_tests {
     use super::*;
-    use crate::font::ROW;
+    use flipper_gfx::font::ROW;
 
     #[test]
     fn a_long_network_name_stops_short_of_the_label() {

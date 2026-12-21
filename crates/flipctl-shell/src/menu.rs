@@ -1,6 +1,6 @@
 //! The menus on the panel: their view bound to the window, and the screens and
 //! questions their rows lead to. What the menus are and what a key does on them is
-//! `flipper_ui::menu`.
+//! `flipper_vmodel::menu`.
 
 #[cfg(feature = "device")]
 use crate::apps::MANAGER_TITLE;
@@ -12,14 +12,14 @@ use crate::hosted::BROWSER_BUNDLE;
 use crate::panel::Turn;
 #[cfg(feature = "device")]
 use crate::screens::apply_boot;
-pub use flipper_ui::menu::*;
-#[cfg(feature = "device")]
-use flipper_ui::screen::{Ask, Outcome, Place};
 #[cfg(feature = "device")]
 use flipper_ui::source::Source;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 use flipper_ui::ui::{ListItem, Root};
+pub use flipper_vmodel::menu::*;
+#[cfg(feature = "device")]
+use flipper_vmodel::screen::{Ask, Outcome, Place};
 #[cfg(feature = "device")]
 use std::time::{Duration, Instant};
 
@@ -113,7 +113,7 @@ pub(crate) struct Shown {
     /// The Network menu's `5G Modem` entries as last drawn, so a change in what
     /// ModemManager says redraws the menu only when an entry reads differently: the
     /// signal moving every few seconds is not one.
-    pub(crate) modem_entries: Vec<flipper_ui::modem::Entry>,
+    pub(crate) modem_entries: Vec<flipper_vmodel::modem::Entry>,
     /// Which chevron of a selected toggle row is flashing, and until when.
     pub(crate) arrow: Option<(i32, std::time::Instant)>,
     /// The menu's soft key labels as last drawn, which follow the selected row.
@@ -258,7 +258,7 @@ impl crate::panel::Shell {
         // A place a person settles into and comes back to, which is what earns a
         // card. It stays in the stack until Close or Kill, the same as a tracked
         // submenu.
-        self.deck.recents.open(MANAGER_TITLE, flipper_ui::switcher::Kind::Screen);
+        self.deck.recents.open(MANAGER_TITLE, flipper_vmodel::switcher::Kind::Screen);
         self.app_list.apps = flipper_ui::bundle::discover_all(&self.app_roots);
         self.app_list.dirty = true;
         self.mgr.open();
@@ -279,9 +279,9 @@ impl crate::panel::Shell {
         if !self.effects.allow("boot menu") {
             return;
         }
-        let menu = flipper_ui::boot_menu::BootMenu::open(
+        let menu = flipper_vmodel::boot_menu::BootMenu::open(
             flipper_ui::theme::count::BOOT_VISIBLE_ROWS,
-            flipper_ui::boot_menu::AutoStart::Off,
+            flipper_vmodel::boot_menu::AutoStart::Off,
             kernels,
         );
         apply_boot(&self.screen, &menu);

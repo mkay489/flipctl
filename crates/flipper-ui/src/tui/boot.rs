@@ -23,8 +23,8 @@ use cursive::view::CannotFocus;
 use cursive::{Cursive, Printer, Vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::boot_menu::{Row, View};
 use crate::key::{FlipperKey, KeyEvent};
+use flipper_vmodel::boot_menu::{Row, View};
 
 use super::TerminalEvent;
 
@@ -725,7 +725,7 @@ pub fn map(event: &Event) -> Option<FlipperKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boot_menu::PopupLine;
+    use flipper_vmodel::boot_menu::PopupLine;
 
     fn row(label: &str, status: &str, auto: bool, medium: i32) -> Row {
         Row {

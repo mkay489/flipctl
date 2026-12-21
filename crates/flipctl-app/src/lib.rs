@@ -37,8 +37,9 @@
 pub use flipper_ui::key::FlipperKey;
 pub use flipper_ui::platform::Touch;
 pub use flipper_ui::status::{Status, StatusSource};
-pub use flipper_ui::{dropdown, font, keyboard, paint, pixel, theme};
+pub use flipper_ui::{font, paint, pixel, theme};
 pub use flipper_ui::{Ethernet, Rotate};
+pub use flipper_vmodel::{dropdown, keyboard};
 
 pub mod app;
 pub mod ask;

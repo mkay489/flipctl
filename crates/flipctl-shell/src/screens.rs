@@ -9,11 +9,11 @@ use crate::menu;
 use crate::panel::Key;
 #[cfg(feature = "device")]
 use crate::switcher::stash_front;
-use flipper_ui::idle::Face;
 #[cfg(feature = "device")]
 use flipper_ui::ui::Screen;
 #[cfg(feature = "device")]
 use flipper_ui::FlipperKey;
+use flipper_vmodel::idle::Face;
 #[cfg(feature = "device")]
 use std::time::Duration;
 #[cfg(feature = "device")]
@@ -24,7 +24,10 @@ use std::time::Instant;
 /// The menu decided all of this; what is left here is the mapping onto Root's own
 /// generated types, which the boot menu image cannot share because its components
 /// are its own.
-pub(crate) fn apply_boot(screen: &flipper_ui::ui::Root, menu: &flipper_ui::boot_menu::BootMenu) {
+pub(crate) fn apply_boot(
+    screen: &flipper_ui::ui::Root,
+    menu: &flipper_vmodel::boot_menu::BootMenu,
+) {
     let view = menu.view();
 
     let rows: Vec<flipper_ui::ui::BootRow> = view
@@ -87,7 +90,7 @@ pub(crate) fn apply_boot(screen: &flipper_ui::ui::Root, menu: &flipper_ui::boot_
 
 /// Put the Desktop animation on the idle screen, or take it away.
 pub(crate) fn show_idle_anim(screen: &flipper_ui::ui::Root, on: bool) {
-    let a = &flipper_ui::anim::LINUX_HOME_SCREEN_ANIMATION;
+    let a = &flipper_vmodel::anim::LINUX_HOME_SCREEN_ANIMATION;
     screen.set_idle_anim(on);
     screen.set_idle_anim_x(a.x);
     screen.set_idle_anim_y(a.y);
@@ -116,8 +119,9 @@ pub(crate) fn apply_idle(
     screen.set_idle_classic(face == Face::Classic);
     // Clamped here as well as on a key: a cable coming out shortens the list, and a
     // window left past the end drew every line invisible and an empty screen.
-    let lines = flipper_ui::idle::idle_lines(&idle.links);
-    let scroll = scroll.min(flipper_ui::idle::idle_scroll_max(&lines, screen.get_links_h() as i32));
+    let lines = flipper_vmodel::idle::idle_lines(&idle.links);
+    let scroll =
+        scroll.min(flipper_vmodel::idle::idle_scroll_max(&lines, screen.get_links_h() as i32));
     screen.set_link_offset(lines.get(scroll).map_or(0.0, |l| l.y as f32));
     screen.set_links(slint::ModelRc::new(slint::VecModel::from(
         lines
@@ -167,10 +171,10 @@ pub(crate) struct Home {
     /// read is I2C on the bus the Type-C controller shares.
     pub(crate) power_live: Option<flipper_ui::watch::Watch<Option<i32>>>,
     pub(crate) hdmi_live: Option<flipper_ui::watch::Watch<String>>,
-    pub(crate) talk: flipper_ui::mascot::Talk,
+    pub(crate) talk: flipper_vmodel::mascot::Talk,
     pub(crate) talk_fresh: bool,
     /// What the dolphin was last shown saying, and the animation's frame.
-    pub(crate) said: flipper_ui::mascot::View,
+    pub(crate) said: flipper_vmodel::mascot::View,
     pub(crate) anim_frame: i32,
 }
 
@@ -196,7 +200,7 @@ impl Home {
 /// the other for long. What is left here is the keyboard a rename asks for, and
 /// where Back goes.
 pub(crate) struct BootScreen {
-    pub(crate) menu: Option<flipper_ui::boot_menu::BootMenu>,
+    pub(crate) menu: Option<flipper_vmodel::boot_menu::BootMenu>,
     /// Whether what the menu has committed to -- a boot, or the reboot a factory
     /// reset of the running profile ends with -- has been acknowledged with the motor.
     pub(crate) buzzed: bool,
@@ -301,7 +305,7 @@ impl crate::panel::Shell {
             let now = started.elapsed();
             // The first arrival on the home screen after start opens with a greeting.
             if self.home.talk_fresh {
-                self.home.talk = flipper_ui::mascot::Talk::new(now.as_millis() as u64);
+                self.home.talk = flipper_vmodel::mascot::Talk::new(now.as_millis() as u64);
                 self.home.talk_fresh = false;
             }
             let v = self.home.talk.tick(now.as_millis() as u64, now.as_nanos() as u64 / 1000);
@@ -319,7 +323,7 @@ impl crate::panel::Shell {
             }
         }
         if self.home.face() == Face::Desktop && self.router.at() == Screen::Idle {
-            let frame = flipper_ui::anim::LINUX_HOME_SCREEN_ANIMATION
+            let frame = flipper_vmodel::anim::LINUX_HOME_SCREEN_ANIMATION
                 .frame_at(started.elapsed().as_millis());
             if frame != self.home.anim_frame {
                 self.home.anim_frame = frame;
@@ -392,23 +396,23 @@ impl crate::panel::Shell {
         // every landing but no key at all: the cursor moved, the popup
         // opened, and the panel went on showing the frame before it, which
         // reads exactly like a screen ignoring its buttons.
-        if !matches!(outcome, flipper_ui::boot_menu::Outcome::Leave) {
+        if !matches!(outcome, flipper_vmodel::boot_menu::Outcome::Leave) {
             apply_boot(&self.screen, menu);
         }
         match outcome {
-            flipper_ui::boot_menu::Outcome::Stay => {}
+            flipper_vmodel::boot_menu::Outcome::Stay => {}
             // Back out to the menu this was opened from. The selection there
             // is left as it was: this screen never moved it, so restoring the
             // stack's copy would put the cursor wherever the last drill-in
             // happened to store.
-            flipper_ui::boot_menu::Outcome::Leave => {
+            flipper_vmodel::boot_menu::Outcome::Leave => {
                 self.close_boot();
                 self.menu_again();
             }
             // A rename needs a name, and the keyboard is this program's.
-            flipper_ui::boot_menu::Outcome::Rename { name, label } => {
+            flipper_vmodel::boot_menu::Outcome::Rename { name, label } => {
                 self.keyboard.input =
-                    Some(flipper_ui::keyboard::TextInput::new("Profile name", &label));
+                    Some(flipper_vmodel::keyboard::TextInput::new("Profile name", &label));
                 self.keyboard.purpose = KbFor::Profile(name);
                 self.keyboard.dirty = true;
                 self.router.show(&self.screen, Screen::TextInput);
@@ -438,8 +442,9 @@ impl crate::panel::Shell {
         if self.home.face() == Face::Classic
             && matches!(event.key, FlipperKey::Up | FlipperKey::Down)
         {
-            let lines = flipper_ui::idle::idle_lines(&self.home.idle.links);
-            let last = flipper_ui::idle::idle_scroll_max(&lines, self.screen.get_links_h() as i32);
+            let lines = flipper_vmodel::idle::idle_lines(&self.home.idle.links);
+            let last =
+                flipper_vmodel::idle::idle_scroll_max(&lines, self.screen.get_links_h() as i32);
             self.home.link_scroll = match event.key {
                 FlipperKey::Down => (self.home.link_scroll + 1).min(last),
                 _ => self.home.link_scroll.saturating_sub(1),

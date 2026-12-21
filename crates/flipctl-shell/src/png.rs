@@ -46,7 +46,7 @@ pub fn png(
             screen.set_idle_anim_frame(select.unwrap_or(0));
         }
         Some("basic") => {
-            let (line, _) = flipper_ui::mascot::JOKES[0];
+            let (line, _) = flipper_vmodel::mascot::JOKES[0];
             screen.set_idle_classic(false);
             screen.set_has_profile(true);
             screen.set_profile("Basic".into());
@@ -143,7 +143,7 @@ pub fn png(
             let mut open = detail::Live::open(want);
             // The 5G Modem app's pages by name, and its main page's cursor by --select.
             if let detail::Live::Modem(m) = &mut open {
-                use flipper_ui::modem::Page;
+                use flipper_vmodel::modem::Page;
                 m.page = match name {
                     "modem-device" => Page::Device,
                     "modem-sim" => Page::Sim,
@@ -220,7 +220,7 @@ pub fn png(
                 _ => want.title().to_string(),
             };
             let leaf = match &open {
-                detail::Live::Modem(m) if m.page != flipper_ui::modem::Page::Main => {
+                detail::Live::Modem(m) if m.page != flipper_vmodel::modem::Page::Main => {
                     format!("{leaf} > {}", m.page.title())
                 }
                 _ => leaf,
@@ -239,7 +239,7 @@ pub fn png(
     // `passphrase-long` is one too long for it, read first in a dialog over it, and
     // `passphrase-new` the keyboard as it opens, before anything is typed.
     if let Some(name) = which.as_deref().filter(|n| n.starts_with("passphrase")) {
-        let input = flipper_ui::keyboard::TextInput::new("Password for cybercats", "");
+        let input = flipper_vmodel::keyboard::TextInput::new("Password for cybercats", "");
         let stderr = if name == "passphrase-long" {
             "Warning: password for '802-11-wireless-security.psk' not given in 'passwd-file' \
              and nmcli cannot ask without '--ask' option.\n\
@@ -248,13 +248,13 @@ pub fn png(
             "Error: 802-11-wireless-security.key-mgmt: property is missing.\n"
         };
         let warning = match name {
-            "passphrase-new" => flipper_ui::wifi::passphrase_warning("").to_string(),
-            _ => flipper_ui::wifi::reason(stderr),
+            "passphrase-new" => flipper_vmodel::wifi::passphrase_warning("").to_string(),
+            _ => flipper_vmodel::wifi::reason(stderr),
         };
         apply_text_input(&screen, &input, &warning, true);
         if name == "passphrase-long" {
             let lines = flipper_ui::font::wrap(
-                &flipper_ui::wifi::whole(stderr),
+                &flipper_vmodel::wifi::whole(stderr),
                 DIALOG_TEXT_W,
                 DIALOG_MAX_LINES,
             );

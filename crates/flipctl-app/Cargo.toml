@@ -23,6 +23,7 @@ render = ["flipper-ui/slint", "dep:png"]
 
 [dependencies]
 flipper-ui = { path = "../flipper-ui", default-features = false }
+flipper-vmodel = { path = "../flipper-vmodel" }
 flipper-tokens = { path = "../flipper-tokens", optional = true }
 slint-build = { version = "1.17", optional = true }
 png = { version = "0.17", optional = true }

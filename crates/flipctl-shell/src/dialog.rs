@@ -81,9 +81,9 @@ pub(crate) fn wrap_log(line: &str) -> Vec<String> {
 }
 
 /// Put a choice popup's layout on the window.
-pub(crate) fn apply_choice(screen: &flipper_ui::ui::Root, choice: &flipper_ui::popup::Choice) {
-    let v = flipper_ui::popup::view(choice);
-    let lines = |lines: &[flipper_ui::popup::Line]| {
+pub(crate) fn apply_choice(screen: &flipper_ui::ui::Root, choice: &flipper_vmodel::popup::Choice) {
+    let v = flipper_vmodel::popup::view(choice);
+    let lines = |lines: &[flipper_vmodel::popup::Line]| {
         slint::ModelRc::new(slint::VecModel::from(
             lines
                 .iter()
@@ -135,12 +135,12 @@ pub(crate) const DIALOG_MAX_LINES: usize =
 /// Hand the placed keyboard and the field to Slint.
 pub(crate) fn apply_text_input(
     screen: &flipper_ui::ui::Root,
-    input: &flipper_ui::keyboard::TextInput,
+    input: &flipper_vmodel::keyboard::TextInput,
     warning: &str,
     cursor_on: bool,
 ) {
-    use flipper_ui::keyboard::{self, Focus};
     use flipper_ui::theme::metric::KB_INPUT_PAD;
+    use flipper_vmodel::keyboard::{self, Focus};
     let field_w = keyboard::field_w(i32::from(flipper_ui::font::TITLE.text_width(&input.text)));
     let fitted = keyboard::fit_input(&input.text, input.cursor, field_w - 2 * KB_INPUT_PAD);
     let cells: Vec<flipper_ui::ui::KbCell> = input
@@ -231,7 +231,7 @@ pub(crate) fn dialog_wrap(apt: &[String]) -> Vec<String> {
 }
 
 #[cfg(feature = "device")]
-pub use flipper_ui::dialog::{Dialog, DialogAct, Modal};
+pub use flipper_vmodel::dialog::{Dialog, DialogAct, Modal};
 
 /// What the keyboard is collecting. A profile's new name is checked as it is
 /// typed, and the line under the field says why it is refused; a passphrase is
@@ -256,7 +256,7 @@ pub(crate) enum KbFor {
 pub(crate) struct Keyboard {
     /// The text-input screen, open only while something is being named. It carries
     /// the name it will rename, because the list can be re-read while it is up.
-    pub(crate) input: Option<flipper_ui::keyboard::TextInput>,
+    pub(crate) input: Option<flipper_vmodel::keyboard::TextInput>,
     pub(crate) purpose: KbFor,
     pub(crate) dirty: bool,
     pub(crate) cursor_shown: bool,
@@ -281,7 +281,7 @@ pub(crate) struct UsbAsk {
     /// is plugged in at boot is asked about again.
     pub(crate) settle: Option<std::time::Instant>,
     pub(crate) asked: bool,
-    pub(crate) question: Option<(flipper_ui::popup::Choice, flipper_ui::usb_pd::Port)>,
+    pub(crate) question: Option<(flipper_vmodel::popup::Choice, flipper_ui::usb_pd::Port)>,
     pub(crate) dirty: bool,
     pub(crate) applying: Option<flipper_ui::job::Job<Result<(), String>>>,
 }
@@ -364,7 +364,7 @@ impl crate::panel::Shell {
             }
         }
         self.press.cancel();
-        self.usb.question = Some((flipper_ui::usb_power::choice(&port), port));
+        self.usb.question = Some((flipper_vmodel::usb_power::choice(&port), port));
         self.usb.dirty = true;
     }
 
@@ -487,7 +487,7 @@ impl crate::panel::Shell {
             // it is wrong.
             let saveable = match &self.keyboard.purpose {
                 KbFor::Passphrase { .. } => {
-                    flipper_ui::wifi::passphrase_warning(&input.text).is_empty()
+                    flipper_vmodel::wifi::passphrase_warning(&input.text).is_empty()
                 }
                 KbFor::Profile(_) => warning.is_empty(),
                 // Answered in a block of its own, before this one.
@@ -495,8 +495,8 @@ impl crate::panel::Shell {
                 KbFor::App { .. } => true,
             };
             let typed = match input.key(event.key, saveable) {
-                Some(flipper_ui::keyboard::Exit::Save(text)) => Some(Some(text)),
-                Some(flipper_ui::keyboard::Exit::Cancel) => Some(None),
+                Some(flipper_vmodel::keyboard::Exit::Save(text)) => Some(Some(text)),
+                Some(flipper_vmodel::keyboard::Exit::Cancel) => Some(None),
                 None => None,
             };
             if let KbFor::Passphrase { error, .. } = &mut self.keyboard.purpose {
@@ -597,8 +597,8 @@ impl crate::panel::Shell {
             _ => {}
         }
         match input.key(event.key, true) {
-            Some(flipper_ui::keyboard::Exit::Save(text)) => self.app_kb_done(Some(text)),
-            Some(flipper_ui::keyboard::Exit::Cancel) => self.app_kb_done(None),
+            Some(flipper_vmodel::keyboard::Exit::Save(text)) => self.app_kb_done(Some(text)),
+            Some(flipper_vmodel::keyboard::Exit::Cancel) => self.app_kb_done(None),
             None => self.keyboard.dirty = true,
         }
         Key::Taken
@@ -615,7 +615,7 @@ impl crate::panel::Shell {
     pub(crate) fn usb_act(
         &mut self,
         slot: Option<usize>,
-        choice: flipper_ui::popup::Choice,
+        choice: flipper_vmodel::popup::Choice,
         port: flipper_ui::usb_pd::Port,
     ) {
         self.usb.dirty = true;
@@ -626,7 +626,7 @@ impl crate::panel::Shell {
             self.hosting.wl_fresh = true;
         }
         if slot == Some(4) {
-            if let Some(pick) = flipper_ui::usb_power::pick(&port, choice.selected)
+            if let Some(pick) = flipper_vmodel::usb_power::pick(&port, choice.selected)
                 .filter(|pick| self.effects.allow(format!("usb power {pick:?}")))
             {
                 eprintln!("usb power      {pick:?}");
@@ -701,7 +701,7 @@ impl crate::panel::Shell {
                             {
                                 flipper_ui::modem_manager::reset(&dev);
                             }
-                            m.page = flipper_ui::modem::Page::Main;
+                            m.page = flipper_vmodel::modem::Page::Main;
                             self.show_detail();
                         }
                         Err(e) => eprintln!("modem          sim switch: {e}"),
@@ -876,7 +876,7 @@ pub(crate) fn kb_warning(
             flipper_ui::boot::rename_warning(text, &being, existing)
         }
         KbFor::Passphrase { error, .. } if !error.is_empty() => error.clone(),
-        KbFor::Passphrase { .. } => flipper_ui::wifi::passphrase_warning(text).into(),
+        KbFor::Passphrase { .. } => flipper_vmodel::wifi::passphrase_warning(text).into(),
         #[cfg(feature = "wayland")]
         KbFor::App { .. } => String::new(),
     }

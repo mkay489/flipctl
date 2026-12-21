@@ -33,8 +33,8 @@ use cursive::reexports::crossbeam_channel::{bounded, unbounded, Receiver, Sender
 use cursive::view::Nameable;
 use cursive::{CbSink, Cursive};
 
-use crate::boot_menu::View;
 use crate::key::KeyEvent;
+use flipper_vmodel::boot_menu::View;
 
 /// What the terminal has to say to the loop that owns the state.
 pub enum TerminalEvent {

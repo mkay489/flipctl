@@ -37,7 +37,7 @@ bundle = ["flipper-host/bundle"]
 # view models are shared, this is a second way to put one on a screen. Pure Rust,
 # so an image needs no ncurses and no terminfo, and nothing here is linked unless
 # a consumer asks for it.
-tui = ["dep:cursive"]
+tui = ["dep:cursive", "dep:flipper-vmodel"]
 # ModemManager over D-Bus, for the 5G Modem pages and the status bar's badge. Off
 # by default: the boot menu and the installer draw no modem, and recovery has no
 # ModemManager to ask.
@@ -53,6 +53,9 @@ flipper-gfx = { path = "../flipper-gfx" }
 flipper-host = { path = "../flipper-host" }
 flipper-log = { path = "../flipper-log" }
 flipper-sys = { path = "../flipper-sys" }
+# The view models the terminal side draws. The Slint side takes its data from
+# the shell, so only `tui` needs them.
+flipper-vmodel = { path = "../flipper-vmodel", optional = true }
 
 # The terminal front end. `crossterm-backend` alone: cursive's other backends are
 # ncurses and termion, and a C terminfo library is exactly what an initramfs does
@@ -74,6 +77,7 @@ flipper-tokens = { path = "../flipper-tokens" }
 slint-build = { version = "1.17", optional = true }
 
 [dev-dependencies]
+flipper-vmodel = { path = "../flipper-vmodel" }
 flipper-sys = { path = "../flipper-sys", features = ["test-support"] }
 png = "0.17"
 

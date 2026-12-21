@@ -7,8 +7,8 @@
 //! alignment on Up/Down is decided by pixel centres, which needs the same sums.
 //! Slint is handed a flat list of placed cells.
 
-use crate::key::FlipperKey;
-use crate::theme::metric;
+use flipper_gfx::key::FlipperKey;
+use flipper_gfx::theme::metric;
 
 /// What a cell does when it is pressed.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -571,7 +571,7 @@ impl TextInput {
     /// Moves the selection and nothing else: lifting does not press. The pad is
     /// a way to reach a key, OK is still what commits it, which is the
     /// prototype's behaviour and the reason a stray brush cannot type.
-    pub fn touch(&mut self, t: crate::platform::Touch) -> bool {
+    pub fn touch(&mut self, t: flipper_gfx::platform::Touch) -> bool {
         if !t.down {
             self.tp = None;
             return false;
@@ -683,7 +683,7 @@ impl TextInput {
         match self.tab_flash {
             Some((which, at))
                 if at.elapsed().as_millis()
-                    < u128::from(crate::theme::timing::PRESS_FLASH_MS as u32) =>
+                    < u128::from(flipper_gfx::theme::timing::PRESS_FLASH_MS as u32) =>
             {
                 i32::from(which)
             }
@@ -734,7 +734,7 @@ impl TextInput {
 
     /// Whether the caret is solid this instant.
     pub fn cursor_visible(&self) -> bool {
-        let period = u128::from(crate::theme::timing::CURSOR_BLINK_MS as u32);
+        let period = u128::from(flipper_gfx::theme::timing::CURSOR_BLINK_MS as u32);
         (self.blink.elapsed().as_millis() / period).is_multiple_of(2)
     }
 
@@ -774,7 +774,7 @@ impl TextInput {
         match cell.kind {
             Kind::Shift => {
                 let hold = std::time::Duration::from_millis(u64::from(
-                    crate::theme::timing::KB_DOUBLE_MS as u32,
+                    flipper_gfx::theme::timing::KB_DOUBLE_MS as u32,
                 ));
                 let doubled = self.shift_tapped.is_some_and(|at| at.elapsed() <= hold);
                 self.shift_tapped = Some(std::time::Instant::now());
@@ -817,7 +817,7 @@ impl TextInput {
     fn tab_for_col(&self, col: usize) -> Option<Focus> {
         let x = self.grid.cell_x(self.row, col) + keyboard_x(&self.grid);
         let left = metric::KB_TAB_INSET;
-        let right = crate::theme::PANEL_W as i32 - metric::KB_TAB_INSET - metric::KB_TAB_W;
+        let right = flipper_gfx::theme::PANEL_W as i32 - metric::KB_TAB_INSET - metric::KB_TAB_W;
         if x < left + metric::KB_TAB_W {
             Some(Focus::Tab123)
         } else if x + metric::KB_BTN_W > right {
@@ -972,7 +972,7 @@ impl TextInput {
             return false;
         };
         let hold = std::time::Duration::from_millis(u64::from(
-            crate::theme::timing::KB_CAPS_HOLD_MS as u32,
+            flipper_gfx::theme::timing::KB_CAPS_HOLD_MS as u32,
         ));
         if at.elapsed() >= hold && self.shift != Shift::Caps {
             self.shift = Shift::Caps;
@@ -1088,7 +1088,7 @@ fn keyboard_x(grid: &Grid) -> i32 {
 
 /// The container's left edge, centred on the panel.
 pub fn container_x() -> i32 {
-    (crate::theme::PANEL_W as i32 - metric::KB_CONTAINER_W) / 2
+    (flipper_gfx::theme::PANEL_W as i32 - metric::KB_CONTAINER_W) / 2
 }
 
 /// The field, sized to its text between the two caps.
@@ -1113,7 +1113,7 @@ const RIGHT_MARKER: &str = "...>";
 /// font’s advance table drops one unit off the tail of a run, so per-character
 /// widths cannot be summed without under-counting the concatenation.
 pub fn fit_input(text: &str, cursor: usize, inner_w: i32) -> Fitted {
-    let font = &crate::font::TITLE;
+    let font = &flipper_gfx::font::TITLE;
     let chars: Vec<char> = text.chars().collect();
     let slice = |a: usize, b: usize| chars[a..b].iter().collect::<String>();
     let width = |s: &str| i32::from(font.text_width(s));
@@ -1215,8 +1215,8 @@ impl TextInput {
     /// Everything on screen, as data. `warning` is the caller's, because what makes a
     /// name invalid depends on what it is naming.
     pub fn view(&self, warning: &str, cursor_on: bool) -> View {
-        use crate::theme::metric::KB_INPUT_PAD;
-        let field_w = field_w(i32::from(crate::font::TITLE.text_width(&self.text)));
+        use flipper_gfx::theme::metric::KB_INPUT_PAD;
+        let field_w = field_w(i32::from(flipper_gfx::font::TITLE.text_width(&self.text)));
         let fitted = fit_input(&self.text, self.cursor, field_w - 2 * KB_INPUT_PAD);
         let (cx, cy, cw, ch) = self.chrome();
         View {
