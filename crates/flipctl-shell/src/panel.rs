@@ -307,7 +307,6 @@ impl Shell {
         use std::time::{Duration, Instant};
 
         use flipper_ui::theme::timing;
-        use flipper_ui::ui::Screen;
         #[cfg(feature = "wayland")]
         use flipper_ui::{PANEL_H, PANEL_W};
 
@@ -344,8 +343,6 @@ impl Shell {
                 recents: flipper_vmodel::switcher::Recents::default(),
                 switcher: None,
                 card_images: Vec::new(),
-                before_switcher: Screen::Menu,
-                launched_from: Screen::Apps,
                 swallow_release: None,
                 dirty: false,
                 card_stash: Instant::now(),

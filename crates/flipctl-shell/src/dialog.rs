@@ -242,13 +242,11 @@ pub(crate) enum KbFor {
         ssid: String,
         error: String,
     },
-    /// The app in front asked: its name, its request to answer, and the screen of
-    /// ours the keyboard went up over.
+    /// The app in front asked: its name, and its request to answer.
     #[cfg(feature = "wayland")]
     App {
         name: String,
         asked: flipper_host::ipc::Pending,
-        over: flipper_ui::ui::Screen,
     },
 }
 
@@ -373,7 +371,7 @@ impl crate::panel::Shell {
     /// for a cancel, and the panel back with its current frame. Our own screen goes
     /// back to the one it was over, unless something else has changed it since.
     pub(crate) fn app_kb_done(&mut self, typed: Option<String>) {
-        if let KbFor::App { name, asked, over } =
+        if let KbFor::App { name, asked } =
             std::mem::replace(&mut self.keyboard.purpose, KbFor::Profile(String::new()))
         {
             eprintln!(
@@ -383,9 +381,7 @@ impl crate::panel::Shell {
             asked.typed(typed.as_deref());
             self.keyboard.input = None;
             self.press.cancel();
-            if self.router.at() == Screen::TextInput {
-                self.router.show(&self.screen, over);
-            }
+            self.router.close_app_keyboard(&self.screen);
             self.hosting.wl_fresh = true;
             self.window.request_redraw();
         }
@@ -666,7 +662,7 @@ impl crate::panel::Shell {
                             self.deck.recents.close(&entry.name);
                         }
                     }
-                    self.router.show(&self.screen, self.deck.launched_from);
+                    self.router.back_from_app(&self.screen);
                 }
             }
         } else if d.act == DialogAct::ForceUpdate {

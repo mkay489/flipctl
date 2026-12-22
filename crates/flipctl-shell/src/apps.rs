@@ -326,10 +326,10 @@ impl crate::panel::Shell {
             self.deck.recents.open(&entry.name, flipper_vmodel::switcher::Kind::App);
             // Where Back from the app, or from its install, comes back to: the
             // step it was started from, which in the manager is the info page.
-            self.deck.launched_from = match self.router.at() {
+            self.router.launching_from(match self.router.at() {
                 from @ (Screen::Manager | Screen::ManagerInfo) => from,
                 _ => Screen::Apps,
-            };
+            });
             self.deps_view.stage = Some(Deps::Checking(at, job));
             self.deps_view.log.clear();
             self.deps_view.offset = 0;
@@ -352,7 +352,7 @@ impl crate::panel::Shell {
             self.hosting.wl_drawn = false;
             self.hosting.wl_fresh = true;
             self.router.show(&self.screen, Screen::Apps);
-            self.deck.launched_from = Screen::Apps;
+            self.router.launching_from(Screen::Apps);
             self.deck.recents.open(&name, flipper_vmodel::switcher::Kind::App);
             eprintln!("app            front is {name} (opened {})", why);
             return crate::panel::Opened::Front;
@@ -463,7 +463,7 @@ impl crate::panel::Shell {
                         let front = self.pending_app().map(str::to_string);
                         stash_front(&mut self.deck.recents, front, &self.frame);
                         self.deps_view.detached = true;
-                        self.router.show(&self.screen, self.deck.launched_from);
+                        self.router.back_from_app(&self.screen);
                         eprintln!("app            left the install log; it keeps going");
                     }
                     _ => {}
@@ -492,7 +492,7 @@ impl crate::panel::Shell {
                             // than guess at what was needed.
                             _ => {
                                 self.deps_view.stage = None;
-                                self.router.show(&self.screen, self.deck.launched_from);
+                                self.router.back_from_app(&self.screen);
                             }
                         }
                     }
@@ -507,7 +507,7 @@ impl crate::panel::Shell {
                                 self.deck.recents.close(&entry.name);
                             }
                         }
-                        self.router.show(&self.screen, self.deck.launched_from);
+                        self.router.back_from_app(&self.screen);
                     }
                     // A successful install runs the app it was for.
                     FlipperKey::Ok | FlipperKey::Run if ok => {
@@ -518,7 +518,7 @@ impl crate::panel::Shell {
                                 // Back comes back to where begin_app! said it
                                 // was started, not to this log.
                                 if matches!(
-                                    self.deck.launched_from,
+                                    self.router.app_from(),
                                     Screen::Manager | Screen::ManagerInfo
                                 ) {
                                     self.mgr.dirty = true;
@@ -712,7 +712,7 @@ impl crate::panel::Shell {
                             let _ = entry;
                             // Back comes back to where begin_app! said it was started.
                             if matches!(
-                                self.deck.launched_from,
+                                self.router.app_from(),
                                 Screen::Manager | Screen::ManagerInfo
                             ) {
                                 self.mgr.dirty = true;
@@ -972,14 +972,11 @@ impl crate::panel::Shell {
                             eprintln!("app            {} asks for text", app.name);
                             self.keyboard.input =
                                 Some(flipper_vmodel::keyboard::TextInput::new(&title, &text));
-                            self.keyboard.purpose = KbFor::App {
-                                name: app.name.clone(),
-                                asked: req,
-                                over: self.router.at(),
-                            };
+                            self.keyboard.purpose =
+                                KbFor::App { name: app.name.clone(), asked: req };
                             self.keyboard.dirty = true;
                             self.press.cancel();
-                            self.router.show(&self.screen, Screen::TextInput);
+                            self.router.open_app_keyboard(&self.screen);
                             self.window.request_redraw();
                         } else {
                             req.refused("only the app in front can ask, one at a time");

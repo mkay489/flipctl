@@ -312,3 +312,44 @@ fn an_app_is_started_once_its_check_is_done() {
     run.until("the start", |s| !s.effects.done().is_empty());
     assert_eq!(run.done(), ["start Clock"]);
 }
+
+/// Each overlay goes back to what it covered: the deck to the screen under it, but
+/// never into the install log; a card chosen there makes that screen where the app's
+/// Back goes; and an app's keyboard to the screen it went up over.
+#[test]
+fn every_overlay_goes_back_to_what_it_covered() {
+    let mut run = Run::new();
+    let s = &mut run.shell;
+    s.router.show(&s.screen, Screen::Manager);
+    s.router.launching_from(Screen::Manager);
+
+    s.router.open_deck(&s.screen);
+    assert_eq!(s.router.at(), Screen::Switcher);
+    s.router.close_deck(&s.screen, false);
+    assert_eq!(s.router.at(), Screen::Manager);
+
+    s.router.show(&s.screen, Screen::AppLog);
+    s.router.open_deck(&s.screen);
+    assert_eq!(s.router.deck_over(), Screen::Manager, "the deck would close into the log");
+    s.router.close_deck(&s.screen, true);
+    assert_eq!(s.router.at(), Screen::Apps, "a waiting question did not come back");
+
+    s.router.show(&s.screen, Screen::Detail);
+    s.router.open_deck(&s.screen);
+    s.router.front_from_deck(&s.screen);
+    assert_eq!(s.router.at(), Screen::Detail);
+    assert_eq!(s.router.app_from(), Screen::Detail);
+    s.router.back_from_app(&s.screen);
+    assert_eq!(s.router.at(), Screen::Detail);
+
+    s.router.show(&s.screen, Screen::Wifi);
+    s.router.open_app_keyboard(&s.screen);
+    assert_eq!(s.router.at(), Screen::TextInput);
+    s.router.close_app_keyboard(&s.screen);
+    assert_eq!(s.router.at(), Screen::Wifi);
+    // Something else moved the screen meanwhile: closing leaves it there.
+    s.router.open_app_keyboard(&s.screen);
+    s.router.show(&s.screen, Screen::Menu);
+    s.router.close_app_keyboard(&s.screen);
+    assert_eq!(s.router.at(), Screen::Menu);
+}

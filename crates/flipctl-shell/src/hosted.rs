@@ -10,8 +10,6 @@ use crate::dialog::KbFor;
 use crate::panel::{pace, Turn};
 #[cfg(all(feature = "device", feature = "slint"))]
 use flipper_ui::slint_render::render_into;
-#[cfg(all(feature = "device", feature = "slint"))]
-use flipper_ui::ui::Screen;
 #[cfg(all(feature = "device", feature = "slint", feature = "remote"))]
 use flipper_ui::FrameSink;
 #[cfg(all(feature = "device", feature = "slint"))]
@@ -463,13 +461,13 @@ impl crate::panel::Shell {
                         self.deck.dirty = true;
                         if sw.is_empty() {
                             self.deck.switcher = None;
-                            self.router.show(&self.screen, self.deck.launched_from);
+                            self.router.back_from_app(&self.screen);
                         }
                     }
                 }
                 if self.hosting.wl_front.as_deref() == Some(gone.name.as_str()) {
                     self.hosting.wl_front = None;
-                    self.router.show(&self.screen, self.deck.launched_from);
+                    self.router.back_from_app(&self.screen);
                     self.window.request_redraw();
                 }
             }
@@ -554,7 +552,7 @@ impl crate::panel::Shell {
             self.hosting.host = None;
             if self.hosting.wl_front.is_some() {
                 self.hosting.wl_front = None;
-                self.router.show(&self.screen, self.deck.launched_from);
+                self.router.back_from_app(&self.screen);
                 self.window.request_redraw();
             }
         }
@@ -810,7 +808,7 @@ impl crate::panel::Shell {
                     }
                 }
                 self.hosting.wl_front = None;
-                self.router.show(&self.screen, self.deck.launched_from);
+                self.router.back_from_app(&self.screen);
                 self.window.request_redraw();
             }
 
@@ -833,16 +831,15 @@ impl crate::panel::Shell {
                     // over the app: Back from the deck is the way out, and it must
                     // not land back inside what it was opened over.
                     Away::Deck => {
-                        self.deck.before_switcher = self.deck.launched_from;
                         self.deck.swallow_release = Some(FlipperKey::AppSwitch);
                         self.deck.switcher = Some(flipper_vmodel::switcher::Switcher::open(
                             &self.deck.recents,
                             true,
                         ));
                         self.deck.dirty = true;
-                        self.router.show(&self.screen, Screen::Switcher);
+                        self.router.open_deck_from_app(&self.screen);
                     }
-                    Away::Back => self.router.show(&self.screen, self.deck.launched_from),
+                    Away::Back => self.router.back_from_app(&self.screen),
                     Away::Home => self.go_home(),
                 }
             }
