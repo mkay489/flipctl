@@ -404,10 +404,10 @@ impl crate::panel::Shell {
                 self.menu_again();
             }
             // A rename needs a name, and the keyboard is this program's.
-            flipper_vmodel::boot_menu::Outcome::Rename { name, label } => {
+            flipper_vmodel::boot_menu::Outcome::Rename { label, .. } => {
                 self.keyboard.input =
                     Some(flipper_vmodel::keyboard::TextInput::new("Profile name", &label));
-                self.keyboard.purpose = KbFor::Profile(name);
+                self.keyboard.purpose = KbFor::Boot;
                 self.keyboard.dirty = true;
                 self.router.show(&self.screen, Screen::TextInput);
             }

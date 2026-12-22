@@ -374,7 +374,7 @@ impl Shell {
             },
             keyboard: Keyboard {
                 input: None,
-                purpose: KbFor::Profile(String::new()),
+                purpose: KbFor::Boot,
                 dirty: false,
                 cursor_shown: false,
             },

@@ -10,6 +10,22 @@
 use flipper_gfx::key::FlipperKey;
 use flipper_gfx::theme::metric;
 
+/// A view model waiting on the keyboard: it judges what is typed, and the answer
+/// goes back to it. The shell only carries the text between them.
+pub trait Asking {
+    /// The line under the field for this text: why it cannot be saved, or what went
+    /// wrong last time. Empty for nothing to say.
+    fn warning(&self, text: &str) -> String;
+    /// Whether Save is offered for this text.
+    fn saveable(&self, text: &str) -> bool {
+        self.warning(text).is_empty()
+    }
+    /// A key changed the text. Returns whether the warning has to be drawn again.
+    fn edited(&mut self) -> bool {
+        false
+    }
+}
+
 /// What a cell does when it is pressed.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Kind {

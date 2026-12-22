@@ -22,6 +22,8 @@ use flipper_ui::FlipperKey;
 #[cfg(all(feature = "device", feature = "wayland"))]
 use flipper_ui::{PANEL_H, PANEL_W};
 #[cfg(feature = "device")]
+use flipper_vmodel::keyboard::Asking;
+#[cfg(feature = "device")]
 use std::time::Duration;
 #[cfg(feature = "device")]
 use std::time::Instant;
@@ -233,21 +235,16 @@ pub(crate) fn dialog_wrap(apt: &[String]) -> Vec<String> {
 #[cfg(feature = "device")]
 pub use flipper_vmodel::dialog::{Dialog, DialogAct, Modal};
 
-/// What the keyboard is collecting. A profile's new name is checked as it is
-/// typed, and the line under the field says why it is refused; a passphrase is
-/// never refused by us, so that line carries the AP's own last refusal instead.
+/// Who the keyboard is collecting for. Our own screens judge what is typed and
+/// take the answer themselves (`keyboard::Asking`); an app gets it over its socket.
 pub(crate) enum KbFor {
-    Profile(String),
-    Passphrase {
-        ssid: String,
-        error: String,
-    },
+    /// The boot menu's rename.
+    Boot,
+    /// The Wi-Fi page's passphrase.
+    Wifi,
     /// The app in front asked: its name, and its request to answer.
     #[cfg(feature = "wayland")]
-    App {
-        name: String,
-        asked: flipper_host::ipc::Pending,
-    },
+    App { name: String, asked: flipper_host::ipc::Pending },
 }
 
 /// The on-screen keyboard, and what it is collecting for.
@@ -372,7 +369,7 @@ impl crate::panel::Shell {
     /// back to the one it was over, unless something else has changed it since.
     pub(crate) fn app_kb_done(&mut self, typed: Option<String>) {
         if let KbFor::App { name, asked } =
-            std::mem::replace(&mut self.keyboard.purpose, KbFor::Profile(String::new()))
+            std::mem::replace(&mut self.keyboard.purpose, KbFor::Boot)
         {
             eprintln!(
                 "app            {name} text {}",
@@ -398,8 +395,12 @@ impl crate::panel::Shell {
                 if self.keyboard.dirty {
                     self.keyboard.dirty = false;
                     self.keyboard.cursor_shown = cursor_on;
-                    let warning =
-                        kb_warning(&self.keyboard.purpose, &self.boot_screen, &input.text);
+                    let (warning, _) = kb_check(
+                        &self.keyboard.purpose,
+                        &self.boot_screen,
+                        &self.wifi_page,
+                        &input.text,
+                    );
                     apply_text_input(&self.screen, input, &warning, cursor_on);
                 }
             }
@@ -477,38 +478,30 @@ impl crate::panel::Shell {
                 FlipperKey::Run => self.press.only(4, Instant::now() + self.flash),
                 _ => {}
             }
-            let warning = kb_warning(&self.keyboard.purpose, &self.boot_screen, &input.text);
-            // A passphrase of a length WPA takes is sent even under the
-            // AP's last refusal, which typing clears: only the AP can say
-            // it is wrong.
-            let saveable = match &self.keyboard.purpose {
-                KbFor::Passphrase { .. } => {
-                    flipper_vmodel::wifi::passphrase_warning(&input.text).is_empty()
-                }
-                KbFor::Profile(_) => warning.is_empty(),
-                // Answered in a block of its own, before this one.
-                #[cfg(feature = "wayland")]
-                KbFor::App { .. } => true,
-            };
+            let (_, saveable) =
+                kb_check(&self.keyboard.purpose, &self.boot_screen, &self.wifi_page, &input.text);
             let typed = match input.key(event.key, saveable) {
                 Some(flipper_vmodel::keyboard::Exit::Save(text)) => Some(Some(text)),
                 Some(flipper_vmodel::keyboard::Exit::Cancel) => Some(None),
                 None => None,
             };
-            if let KbFor::Passphrase { error, .. } = &mut self.keyboard.purpose {
-                if !error.is_empty() {
-                    error.clear();
-                    self.keyboard.dirty = true;
-                }
+            let asker: Option<&mut dyn Asking> = match self.keyboard.purpose {
+                KbFor::Boot => self.boot_screen.menu.as_mut().map(|m| m as &mut dyn Asking),
+                KbFor::Wifi => Some(&mut self.wifi_page),
+                #[cfg(feature = "wayland")]
+                KbFor::App { .. } => None,
+            };
+            if asker.is_some_and(|a| a.edited()) {
+                self.keyboard.dirty = true;
             }
             match (typed, &self.keyboard.purpose) {
                 (None, _) => self.keyboard.dirty = true,
                 // A profile's rename, committed or abandoned: the menu is
                 // told either way, since it is showing the name being
                 // edited while this is up.
-                (Some(text), KbFor::Profile(name)) => {
+                (Some(text), KbFor::Boot) => {
                     if let Some(menu) = self.boot_screen.menu.as_mut() {
-                        menu.renamed(name, text.as_deref());
+                        menu.typed(text.as_deref());
                         apply_boot(&self.screen, menu);
                     }
                     self.keyboard.input = None;
@@ -518,9 +511,8 @@ impl crate::panel::Shell {
                 // A passphrase. Joining takes as long as it takes, so the
                 // page comes back with the spinner over its list rather
                 // than the keyboard sitting there under a wash.
-                (Some(text), KbFor::Passphrase { ssid, .. }) => {
-                    if let Some(password) = text {
-                        let join = self.wifi_page.typed(ssid.clone(), password);
+                (Some(text), KbFor::Wifi) => {
+                    if let Some(join) = self.wifi_page.typed(text) {
                         self.run(join);
                     }
                     self.wifi_page.redraw();
@@ -863,24 +855,22 @@ impl crate::panel::Shell {
     }
 }
 
-/// The line under the text field, for whatever the keyboard is collecting.
+/// The line under the text field and whether Save is offered, as whoever asked
+/// judges `text`. An app judges its own, after it gets it.
 #[cfg(feature = "device")]
-pub(crate) fn kb_warning(
+pub(crate) fn kb_check(
     purpose: &KbFor,
     boot_screen: &crate::screens::BootScreen,
+    wifi_page: &flipper_vmodel::wifi_page::Page,
     text: &str,
-) -> String {
-    match purpose {
-        KbFor::Profile(name) => {
-            let being = flipper_sys::boot::Profile { name: name.clone(), ..Default::default() };
-            let existing = boot_screen.menu.as_ref().map(|m| m.profiles()).unwrap_or(&[]);
-            flipper_sys::boot::rename_warning(text, &being, existing)
-        }
-        KbFor::Passphrase { error, .. } if !error.is_empty() => error.clone(),
-        KbFor::Passphrase { .. } => flipper_vmodel::wifi::passphrase_warning(text).into(),
+) -> (String, bool) {
+    let asker: Option<&dyn Asking> = match purpose {
+        KbFor::Boot => boot_screen.menu.as_ref().map(|m| m as &dyn Asking),
+        KbFor::Wifi => Some(wifi_page),
         #[cfg(feature = "wayland")]
-        KbFor::App { .. } => String::new(),
-    }
+        KbFor::App { .. } => None,
+    };
+    asker.map_or((String::new(), true), |a| (a.warning(text), a.saveable(text)))
 }
 
 #[cfg(test)]

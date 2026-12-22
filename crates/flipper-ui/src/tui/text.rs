@@ -2,7 +2,7 @@
 //!
 //! The panel opens its on-screen keyboard for this, because a d-pad is what it has.
 //! A terminal has a keyboard already, so it gets a field to type in and none of the
-//! grid: the same answer reaches `BootMenu::renamed` either way.
+//! grid: the same answer reaches `BootMenu::typed` either way.
 //!
 //! And the same gate. The panel refuses to save while `RenameRules::check` has
 //! something to say, so this does too, and says the same thing under the field: a

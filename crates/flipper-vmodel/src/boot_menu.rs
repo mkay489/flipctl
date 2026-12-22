@@ -173,7 +173,7 @@ pub enum Outcome {
     /// a menu behind it and the boot image has nothing.
     Leave,
     /// A rename wants a name. The caller runs its keyboard, seeded with this label,
-    /// and hands the answer back through `renamed`.
+    /// and hands the answer back through `typed`.
     Rename { name: String, label: String },
 }
 
@@ -549,6 +549,8 @@ pub struct BootMenu {
     /// size, so a second look at one costs nothing. Only answers are kept; a failed
     /// measurement is asked again.
     measured: HashMap<(String, String), Space>,
+    /// The profile a rename is asking the keyboard to name.
+    renaming: Option<String>,
     /// The measurement View is waiting for, by drive and profile.
     space_key: Option<(String, String)>,
     /// A reboot this menu asked for. While it is set the machine is on its way down and
@@ -596,6 +598,7 @@ impl BootMenu {
             space_done: false,
             measured: HashMap::new(),
             space_key: None,
+            renaming: None,
             rebooting: false,
             spin_at: Instant::now(),
             visible: visible.max(1),
@@ -878,6 +881,7 @@ impl BootMenu {
                         Some("Rename") => {
                             let p = profile.unwrap_or_default();
                             self.popup = Some(Popup::Edit);
+                            self.renaming = Some(p.name.clone());
                             return Outcome::Rename {
                                 label: boot::profile_label(&p.name),
                                 name: p.name,
@@ -1128,10 +1132,16 @@ impl BootMenu {
         }
     }
 
-    /// The name the caller's keyboard came back with, or nothing if it was cancelled.
-    ///
+    /// The name the caller's keyboard came back with for the rename it was asked
+    /// for, or nothing if it was cancelled.
+    pub fn typed(&mut self, text: Option<&str>) {
+        if let Some(name) = self.renaming.take() {
+            self.renamed(&name, text);
+        }
+    }
+
     /// An unchanged name is not a rename: it would move a subvolume onto itself.
-    pub fn renamed(&mut self, name: &str, text: Option<&str>) {
+    fn renamed(&mut self, name: &str, text: Option<&str>) {
         let Some(text) = text else { return };
         let dest =
             boot::rename_dest(&Profile { name: name.to_string(), ..Default::default() }, text);
@@ -1958,6 +1968,16 @@ impl RenameRules {
     }
 }
 
+/// A new name is checked as it is typed, against every profile listed.
+impl crate::keyboard::Asking for BootMenu {
+    fn warning(&self, text: &str) -> String {
+        match &self.renaming {
+            Some(name) => self.rename_rules(name).check(text),
+            None => String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2509,5 +2529,32 @@ mod tests {
         menu.key(KeyEvent { key: FlipperKey::View, down: true });
         assert!(menu.take_requests().is_empty(), "a measured size was asked for again");
         assert!(!menu.view().size_loading);
+    }
+
+    /// A rename asks the keyboard, judges the name as it is typed, and takes the
+    /// answer without the caller having to say whose it is.
+    #[test]
+    fn a_rename_takes_its_answer_back() {
+        use crate::keyboard::Asking;
+        let mut menu = BootMenu::open(4, AutoStart::Off, Kernels::Modern, "");
+        listed(&mut menu, vec![bootable("@Basic__Work__"), bootable("@Basic__Play__")]);
+        menu.take_requests();
+        menu.key(KeyEvent { key: FlipperKey::Edit, down: true });
+        let rename = boot::edit_actions(&menu.profiles[0]).iter().position(|a| *a == "Rename");
+        menu.popup_index = rename.expect("Rename is offered");
+        assert!(matches!(
+            menu.key(KeyEvent { key: FlipperKey::Ok, down: true }),
+            Outcome::Rename { name, .. } if name == "@Basic__Work__"
+        ));
+
+        assert!(!menu.warning("Play").is_empty(), "a clash with Play was allowed");
+        assert!(menu.warning("Rest").is_empty());
+        menu.typed(Some("Rest"));
+        assert!(matches!(
+            menu.take_requests().as_slice(),
+            [Request::Act(Action::Rename { from, .. })] if from == "@Basic__Work__"
+        ));
+        menu.typed(Some("Again"));
+        assert!(menu.take_requests().is_empty(), "a rename nobody asked for");
     }
 }

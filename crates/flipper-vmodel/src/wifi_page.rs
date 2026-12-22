@@ -137,6 +137,9 @@ pub struct Page {
     /// A pill at the foot of the open modal, and when it goes.
     toast: Option<(String, Instant)>,
     spin: i32,
+    /// The network the keyboard is collecting a passphrase for, and the AP's last
+    /// refusal, which stands under the field until a key is typed.
+    asking: Option<(String, String)>,
 }
 
 impl Default for Page {
@@ -151,6 +154,7 @@ impl Default for Page {
             op: None,
             toast: None,
             spin: 0,
+            asking: None,
         }
     }
 }
@@ -446,11 +450,7 @@ impl Page {
                             op: Op::JoinOpen,
                         })));
                     } else {
-                        out.push(Outcome::Passphrase {
-                            ssid,
-                            error: String::new(),
-                            whole: String::new(),
-                        });
+                        out.push(self.ask(ssid, None));
                     }
                 }
                 self.dirty = true;
@@ -510,14 +510,24 @@ impl Page {
         out
     }
 
-    /// A passphrase came back from the keyboard: join with it.
-    pub fn typed(&mut self, ssid: String, password: String) -> Outcome {
+    /// Ask the keyboard for a network's passphrase, with nmcli's refusal if this is
+    /// a second try.
+    fn ask(&mut self, ssid: String, refused: Option<&str>) -> Outcome {
+        self.asking = Some((ssid.clone(), refused.map(reason).unwrap_or_default()));
+        Outcome::Passphrase { ssid, whole: refused.map(whole).unwrap_or_default() }
+    }
+
+    /// The keyboard came back: join with the passphrase, or nothing for a cancel.
+    pub fn typed(&mut self, password: Option<String>) -> Option<Outcome> {
         self.dirty = true;
-        Outcome::Do(Effect::Wifi(Write::Join {
-            name: ssid.clone(),
-            password,
-            op: Op::JoinKeyed(ssid),
-        }))
+        let (ssid, _) = self.asking.take()?;
+        password.map(|password| {
+            Outcome::Do(Effect::Wifi(Write::Join {
+                name: ssid.clone(),
+                password,
+                op: Op::JoinKeyed(ssid),
+            }))
+        })
     }
 
     /// A write the shell has allowed is out. What its failure would mean is
@@ -553,11 +563,7 @@ impl Page {
                     // one just typed was wrong. Either way the keyboard comes
                     // back with nmcli's own reason on it.
                     Op::JoinSaved(ssid) | Op::JoinKeyed(ssid) => {
-                        out.push(Outcome::Passphrase {
-                            ssid: ssid.clone(),
-                            error: reason(&e),
-                            whole: whole(&e),
-                        });
+                        out.push(self.ask(ssid.clone(), Some(&e)));
                     }
                     // An open network has no passphrase to ask for, so there is
                     // nowhere to go but back to the list.
@@ -764,6 +770,31 @@ pub enum ModalRows {
     Details(Vec<DetailRow>),
 }
 
+/// A passphrase of a length WPA takes is sent even under the AP's last refusal, which
+/// typing clears: only the AP can say it is wrong.
+impl crate::keyboard::Asking for Page {
+    fn warning(&self, text: &str) -> String {
+        match &self.asking {
+            Some((_, error)) if !error.is_empty() => error.clone(),
+            _ => crate::wifi::passphrase_warning(text).into(),
+        }
+    }
+
+    fn saveable(&self, text: &str) -> bool {
+        crate::wifi::passphrase_warning(text).is_empty()
+    }
+
+    fn edited(&mut self) -> bool {
+        match self.asking.as_mut() {
+            Some((_, error)) if !error.is_empty() => {
+                error.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -886,20 +917,43 @@ mod tests {
         visible(&mut page, &net, 1);
         assert_eq!(
             page.act(&net),
-            vec![Outcome::Passphrase {
-                ssid: "Home".into(),
-                error: String::new(),
-                whole: String::new(),
-            }]
+            vec![Outcome::Passphrase { ssid: "Home".into(), whole: String::new() }]
         );
         assert_eq!(
-            page.typed("Home".into(), "secret".into()),
-            Outcome::Do(Effect::Wifi(Write::Join {
+            page.typed(Some("secret".into())),
+            Some(Outcome::Do(Effect::Wifi(Write::Join {
                 name: "Home".into(),
                 password: "secret".into(),
                 op: Op::JoinKeyed("Home".into()),
-            }))
+            })))
         );
+        assert_eq!(page.typed(Some("again".into())), None, "a join nobody asked for");
+    }
+
+    /// The AP's refusal stands under the field until a key is typed, and does not
+    /// stop a passphrase of a length WPA takes from being sent.
+    #[test]
+    fn a_refused_passphrase_is_said_until_typing() {
+        use crate::keyboard::Asking;
+        let mut page = open(vec![network("Home", "WPA2")], vec![]);
+        let net = on();
+        visible(&mut page, &net, 0);
+        page.act(&net);
+        assert_eq!(page.warning("short"), "8 to 63 characters");
+        page.typed(Some("wrongpass".into()));
+        page.run(&Write::Join {
+            name: "Home".into(),
+            password: "wrongpass".into(),
+            op: Op::JoinKeyed("Home".into()),
+        });
+        page.wrote(Err("Error: Secrets were required, but not provided.".into()));
+        let refusal = page.warning("wrongpass");
+        assert!(!refusal.is_empty() && refusal != "8 to 63 characters", "{refusal}");
+        assert!(page.saveable("wrongpass"));
+        assert!(page.edited(), "the refusal did not clear");
+        assert!(!page.edited());
+        assert_eq!(page.warning("wrongpass"), "");
+        assert!(page.typed(None).is_none(), "a cancel joined");
     }
 
     #[test]

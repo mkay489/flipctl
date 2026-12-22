@@ -678,7 +678,7 @@ impl Shell {
         if self.boot_screen.menu.is_some()
             && !matches!(self.router.at(), Screen::Boot | Screen::Switcher)
             && !(self.router.at() == Screen::TextInput
-                && matches!(self.keyboard.purpose, KbFor::Profile(_)))
+                && matches!(self.keyboard.purpose, KbFor::Boot))
         {
             self.close_boot();
         }
@@ -687,7 +687,7 @@ impl Shell {
             // The passphrase keyboard is this page's own: the scan list is still
             // open behind it and the join it is collecting for needs the watcher.
             && !(self.router.at() == Screen::TextInput
-                && matches!(self.keyboard.purpose, KbFor::Passphrase { .. }))
+                && matches!(self.keyboard.purpose, KbFor::Wifi))
         {
             self.wifi_page.close();
         }

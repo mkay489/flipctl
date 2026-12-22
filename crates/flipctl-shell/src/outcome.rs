@@ -34,12 +34,12 @@ impl Shell {
                 self.modal.dialog =
                     Some(Dialog { lines, left: "", right: "", act: DialogAct::Notice(icon) });
             }
-            Outcome::Passphrase { ssid, error, whole } => {
+            Outcome::Passphrase { ssid, whole } => {
                 self.keyboard.input = Some(flipper_vmodel::keyboard::TextInput::new(
                     &format!("Password for {ssid}"),
                     "",
                 ));
-                self.keyboard.purpose = KbFor::Passphrase { ssid, error };
+                self.keyboard.purpose = KbFor::Wifi;
                 // More than the keyboard's two lines can hold is read in full
                 // first, over it.
                 if flipper_ui::font::wrap(&whole, KB_WARNING_W, usize::MAX).len() > 2 {

@@ -20,10 +20,10 @@ pub enum Outcome {
     Chevron(i32),
     /// A notice over the screen, under this menu icon.
     Notice { lines: Vec<String>, icon: i32 },
-    /// Ask for a Wi-Fi passphrase, with `error` on the keyboard. `whole` is the
+    /// Ask for a Wi-Fi passphrase; the page judges what is typed. `whole` is the
     /// full reason it is asked again, read over the keyboard first when it is
     /// longer than the keyboard's warning holds.
-    Passphrase { ssid: String, error: String, whole: String },
+    Passphrase { ssid: String, whole: String },
     /// Show the press on soft key `slot`, and act once it has been drawn.
     FlashSoft(FlipperKey, usize),
     /// Flash soft key `slot` for a change already made: nothing waits on it.
