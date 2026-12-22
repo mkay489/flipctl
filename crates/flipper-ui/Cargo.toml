@@ -61,6 +61,8 @@ slint-build = { version = "1.17", optional = true }
 flipper-vmodel = { path = "../flipper-vmodel" }
 flipper-sys = { path = "../flipper-sys", features = ["test-support"] }
 png = "0.17"
+# Its element search reads where each Text was laid out.
+i-slint-backend-testing = "1.17"
 
 # Declared so `cargo test` does not try to build them without the feature: examples
 # are built by the test profile, and these use a module that is gated out.
