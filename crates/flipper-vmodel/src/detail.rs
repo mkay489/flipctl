@@ -1154,7 +1154,12 @@ fn routing_rows(routes: &[Route]) -> Vec<DetailRow> {
         return out;
     }
     for r in routes {
-        out.push(row(&format!("{} via {}", r.family, r.dev), &r.gateway));
+        let label = format!("{} via {}", r.family, r.dev);
+        if r.gateway.is_empty() {
+            out.push(row(&label, ""));
+        } else {
+            out.extend(long(&label, &r.gateway));
+        }
         if let Some(m) = r.metric {
             out.push(dim("metric", &m.to_string()));
         }
@@ -1844,7 +1849,7 @@ fn profile_rows(p: &ProfileScreen) -> Vec<DetailRow> {
         }
         out.push(row(heading, ""));
         for profile in group {
-            out.push(row(
+            out.extend(long(
                 &format!("{} {}", boot::display_name(&profile.name), profile.build),
                 profile_update::state_text(&profile.state),
             ));
